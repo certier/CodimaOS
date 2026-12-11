@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_CODIMA_PATH/package/codima-ui/Config.in"

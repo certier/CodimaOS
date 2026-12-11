@@ -1,0 +1,369 @@
+"""Command line entry point for the CodimaOS installer.
+
+Usage:
+    python -m codima_install.cli doctor
+    python -m codima_install.cli dfu
+    python -m codima_install.cli install --bundle CodimaOS-atv2-0.1.0.tar.gz
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+from . import __version__, dfu, oibc, shatter
+from .util import CodimaError, human_size, log, platform_hint, sha256_file
+
+
+def _scan() -> None:
+    import usb.core
+
+    log("scanning USB")
+    try:
+        usb.core.find(idVendor=0, idProduct=0)
+    except usb.core.NoBackendError:
+        log("  no usable libusb backend; install libusb-1.0")
+        return
+    for label, vid, pid in (
+        ("DFU (secure ROM)", dfu.APPLE_VID, dfu.DFU_PID),
+        ("openiBoot console", dfu.OPENIBOOT_VID, dfu.OPENIBOOT_PID),
+    ):
+        dev = usb.core.find(idVendor=vid, idProduct=pid)
+        if dev is None:
+            log(f"  {label} {vid:04x}:{pid:04x}: not present")
+            continue
+        serial = dfu.serial_of(dev)
+        log(f"  {label} {vid:04x}:{pid:04x}: present")
+        if serial:
+            log(f"    serial: {serial}")
+        dfu.release(dev)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    log(f"CodimaOS installer {__version__}")
+    log(f"python {sys.version.split()[0]} on {sys.platform}")
+    try:
+        import usb
+        import usb.backend.libusb1
+
+        log(f"pyusb {usb.__version__}")
+        backend = usb.backend.libusb1.get_backend()
+        if backend is None:
+            log("libusb backend: NOT AVAILABLE (install libusb-1.0)")
+        else:
+            log("libusb backend: ready")
+    except ImportError:
+        log("pyusb: NOT INSTALLED (pip install pyusb)")
+
+    usb_bus = Path("/dev/bus/usb")
+    if usb_bus.exists():
+        log(f"{usb_bus}: present")
+    else:
+        log(f"{usb_bus}: not visible from this environment")
+
+    try:
+        _scan()
+    except ImportError:
+        return 1
+
+    print()
+    log(platform_hint())
+    return 0
+
+
+def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
+    for member in archive.getmembers():
+        name = member.name
+        if name.startswith("/") or ".." in Path(name).parts:
+            raise CodimaError(f"unsafe path in bundle: {name}")
+        if member.issym() or member.islnk():
+            raise CodimaError(f"links are not allowed in bundle: {name}")
+    archive.extractall(dest)
+
+
+class Bundle:
+    def __init__(self, root: Path, manifest: dict):
+        self.root = root
+        self.manifest = manifest
+
+    @classmethod
+    def load(cls, path: Path, verify: bool = True) -> Bundle:
+        path = path.expanduser()
+        if path.is_dir():
+            root = path
+            tmp = None
+        elif path.is_file() and tarfile.is_tarfile(path):
+            tmp = Path(tempfile.mkdtemp(prefix="codima-bundle-"))
+            with tarfile.open(path, "r:*") as archive:
+                _safe_extract(archive, tmp)
+            root = tmp
+        else:
+            raise CodimaError(f"bundle not found: {path}")
+
+        manifest_path = root / "manifest.json"
+        if not manifest_path.exists():
+            raise CodimaError(
+                f"{path} is not a CodimaOS bundle (no manifest.json)"
+            )
+        manifest = json.loads(manifest_path.read_text())
+
+        if verify:
+            for name, expected in manifest.get("files", {}).items():
+                candidate = root / name
+                if not candidate.exists():
+                    raise CodimaError(f"bundle is missing {name}")
+                actual = sha256_file(candidate)
+                if actual != expected:
+                    raise CodimaError(
+                        f"checksum mismatch for {name}: {actual} != {expected}"
+                    )
+            log(f"verified bundle {manifest.get('name')} {manifest.get('version')}")
+
+        bundle = cls(root, manifest)
+        if tmp is not None:
+            bundle._tmp = tmp
+        return bundle
+
+    def _pick(self, *names: str) -> Path | None:
+        for name in names:
+            if not name:
+                continue
+            candidate = self.root / name
+            if candidate.exists() and candidate.stat().st_size > 0:
+                return candidate
+        return None
+
+    @property
+    def kernel(self) -> Path:
+        combined = self._pick("codima-zimage-dtb")
+        if combined is not None:
+            return combined
+        zimage = self._pick(self.manifest.get("kernel", "zImage"), "zImage")
+        if zimage is None:
+            raise CodimaError("bundle has no kernel")
+        dtb = self._pick(self.manifest.get("dtb", ""), "s5l8930-apple-k66.dtb")
+        if dtb is None:
+            return zimage
+        out = self.root / "codima-zimage-dtb"
+        out.write_bytes(zimage.read_bytes() + dtb.read_bytes())
+        return out
+
+    @property
+    def initrd(self) -> Path:
+        initrd = self._pick(self.manifest.get("initrd", ""), "rootfs.cpio.gz")
+        if initrd is None:
+            raise CodimaError("bundle has no initramfs")
+        return initrd
+
+    @property
+    def bootloader(self) -> Path:
+        loader = self._pick(
+            self.manifest.get("bootloader", ""),
+            "openiboot_appletv2g_0.3.bin",
+            "openiboot.bin",
+        )
+        if loader is None:
+            raise CodimaError(
+                "bundle has no openiBoot image; run scripts/fetch-openiboot.sh"
+            )
+        return loader
+
+
+def _stage(bundle: Bundle) -> bytes:
+    kernel = bundle.kernel.read_bytes()
+    embedded = bundle.manifest.get("initramfs", "embedded") == "embedded"
+    log(f"kernel {human_size(len(kernel))}"
+        f" ({'embedded initramfs' if embedded else 'external initramfs'})")
+    return kernel
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    bundle = Bundle.load(Path(args.bundle), verify=not args.skip_verify)
+    kernel = _stage(bundle)
+    initrd = None
+    if bundle.manifest.get("initramfs") == "separate":
+        if not args.external_initrd:
+            raise CodimaError(
+                "this bundle expects a separate initramfs; pass "
+                "--external-initrd (openiBoot's ramdisk path is experimental)"
+            )
+        initrd = bundle.initrd.read_bytes()
+        log(f"initramfs {human_size(len(initrd))}")
+
+    if not args.no_exploit:
+        log(f"waiting up to {args.wait:.0f}s for an Apple TV in DFU mode")
+        dfu.acquire_dfu(timeout=args.wait)
+        shatter.exploit()
+    else:
+        log("skipping SHAtter (--no-exploit)")
+
+    dev = dfu.acquire_dfu(timeout=args.wait)
+    serial = dfu.serial_of(dev)
+    if not shatter.is_pwned(serial):
+        raise CodimaError(
+            "DFU device is not pwned; run without --no-exploit so SHAtter "
+            "can prepare it."
+        )
+    dfu.upload_bootloader(dev, bundle.bootloader)
+    dfu.release(dev)
+
+    time.sleep(1.0)
+    dev = dfu.wait_for_openiboot(timeout=args.boot_timeout)
+    console = oibc.OiBC.open(dev)
+    try:
+        console.initialize()
+        console.drain(quiet=True)
+        console.boot(kernel, initrd, boot=not args.no_boot)
+    finally:
+        console.close()
+
+    if not args.no_boot:
+        print()
+        log("CodimaOS is booting.")
+        log("The Apple TV should switch to 720p HDMI output.")
+        log("Keep USB attached: this boot is tethered.")
+    return 0
+
+
+def cmd_push(args: argparse.Namespace) -> int:
+    bundle = Bundle.load(Path(args.bundle), verify=not args.skip_verify)
+    dev = dfu.acquire_dfu(timeout=args.wait)
+    serial = dfu.serial_of(dev)
+    if not shatter.is_pwned(serial):
+        raise CodimaError(
+            "DFU device is not pwned; run the `pwn` stage first."
+        )
+    dfu.upload_bootloader(dev, bundle.bootloader)
+    dfu.release(dev)
+    return 0
+
+
+def cmd_boot(args: argparse.Namespace) -> int:
+    bundle = Bundle.load(Path(args.bundle), verify=not args.skip_verify)
+    kernel = _stage(bundle)
+    initrd = None
+    if bundle.manifest.get("initramfs") == "separate":
+        if not args.external_initrd:
+            raise CodimaError(
+                "this bundle expects a separate initramfs; pass "
+                "--external-initrd (experimental)"
+            )
+        initrd = bundle.initrd.read_bytes()
+
+    dev = dfu.wait_for_openiboot(timeout=args.boot_timeout)
+    console = oibc.OiBC.open(dev)
+    try:
+        console.initialize()
+        console.drain(quiet=True)
+        console.boot(kernel, initrd, boot=not args.no_boot)
+    finally:
+        console.close()
+
+    if not args.no_boot:
+        print()
+        log("CodimaOS is booting.")
+        log("Keep USB attached: this boot is tethered.")
+    return 0
+
+
+def cmd_dfu(args: argparse.Namespace) -> int:
+    log(f"waiting up to {args.wait:.0f}s for DFU")
+    dev = dfu.acquire_dfu(timeout=args.wait)
+    if args.exploit:
+        dfu.release(dev)
+        shatter.exploit()
+        dev = dfu.acquire_dfu(timeout=args.wait)
+    serial = dfu.serial_of(dev)
+    log(f"serial: {serial}")
+    log(f"pwned: {'yes' if shatter.is_pwned(serial) else 'no'}")
+    dfu.release(dev)
+    return 0
+
+
+def cmd_unpack(args: argparse.Namespace) -> int:
+    bundle = Bundle.load(Path(args.bundle), verify=True)
+    dest = Path(args.dest).expanduser()
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in bundle.root.iterdir():
+        target = dest / item.name
+        if item.is_dir():
+            shutil.copytree(item, target, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, target)
+    log(f"unpacked to {dest}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="codima-install",
+        description="Install and boot CodimaOS on an Apple TV 2 over USB.",
+    )
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    doctor = sub.add_parser("doctor", help="check host USB prerequisites")
+    doctor.set_defaults(func=cmd_doctor)
+
+    pwn = sub.add_parser(
+        "pwn", aliases=["dfu"], help="put the Apple TV into pwned DFU mode"
+    )
+    pwn.add_argument("--wait", type=float, default=60.0)
+    pwn.add_argument("--no-exploit", dest="exploit", action="store_false")
+    pwn.set_defaults(func=cmd_dfu, exploit=True)
+
+    push = sub.add_parser("push", help="upload openiBoot to a pwned device")
+    push.add_argument("--bundle", required=True)
+    push.add_argument("--wait", type=float, default=60.0)
+    push.add_argument("--skip-verify", action="store_true")
+    push.set_defaults(func=cmd_push)
+
+    boot = sub.add_parser("boot", help="push the kernel and boot CodimaOS")
+    boot.add_argument("--bundle", required=True)
+    boot.add_argument("--boot-timeout", type=float, default=25.0)
+    boot.add_argument("--no-boot", action="store_true")
+    boot.add_argument("--external-initrd", action="store_true")
+    boot.add_argument("--skip-verify", action="store_true")
+    boot.set_defaults(func=cmd_boot)
+
+    install = sub.add_parser("install", help="boot CodimaOS on the Apple TV")
+    install.add_argument("--bundle", required=True, help="bundle dir or .tar.gz")
+    install.add_argument("--wait", type=float, default=60.0)
+    install.add_argument("--boot-timeout", type=float, default=25.0)
+    install.add_argument("--no-exploit", action="store_true")
+    install.add_argument("--no-boot", action="store_true")
+    install.add_argument("--skip-verify", action="store_true")
+    install.add_argument("--external-initrd", action="store_true",
+                         help="send the initramfs separately (experimental)")
+    install.set_defaults(func=cmd_install)
+
+    unpack = sub.add_parser("unpack", help="extract and verify a bundle")
+    unpack.add_argument("--bundle", required=True)
+    unpack.add_argument("--dest", required=True)
+    unpack.set_defaults(func=cmd_unpack)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args) or 0)
+    except CodimaError as exc:
+        print(f"[codima] error: {exc}", file=sys.stderr)
+        print(f"[codima] hint: {platform_hint()}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\n[codima] interrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

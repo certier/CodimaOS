@@ -1,0 +1,4 @@
+config BR2_PACKAGE_CODIMA_UI
+	bool "codima-ui"
+	help
+	  CodimaOS framebuffer shell for the Apple TV 2.

@@ -1,0 +1,37 @@
+CodimaOS
+========
+
+CodimaOS assembles several independent free-software projects.
+
+openiBoot (GPL-3.0-or-later)
+  https://github.com/iDroid-Project/openiBoot
+  The prebuilt Apple TV 2 payload in bootloader/ is the aTV2G build
+  (openiboot 0.3, commit c5cee8c) distributed by the iDroid project.
+  Source: https://github.com/archeYR/openiBoot (branch with A4 aTV2G support).
+  SHA-256: 3e6ddad1ab7b994eca74348c5e1194ab8b25806c22272b32fa16912ee1df1745
+
+ipwndfu / SHAtter (GPL-3.0)
+  https://github.com/axi0mX/ipwndfu
+  installer/codima_install/data/SHAtter-shellcode.bin is the 372-byte
+  S5L8930 SHAtter payload from that project. SHAtter was originally
+  researched by posixninja and pod2g; the Python port follows axi0mX's
+  dfu.py/SHAtter.py.
+
+primepwn (GPL-3.0)
+  https://github.com/LukeZGD/primepwn
+  Reference for the pwned-DFU image upload sequence.
+
+Linux kernel (GPL-2.0-only)
+  https://github.com/archeYR/linux branch apple-n90
+  Apple A4/S5L8930 support, including the n90 and k48 device trees that the
+  Codima k66 device tree is derived from.
+
+Buildroot (GPL-2.0-or-later)
+  https://buildroot.org
+
+font8x8_basic.h (public domain)
+  Daniel Hepper, https://github.com/dhepper/font8x8
+
+Apple, Apple TV and Apple Remote are trademarks of Apple Inc. CodimaOS is
+not affiliated with or endorsed by Apple. It is an experimental hobby OS;
+installing it can brick or damage your device.

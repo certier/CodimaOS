@@ -1,0 +1,72 @@
+diff --git a/arch/arm/boot/dts/samsung/Makefile b/arch/arm/boot/dts/samsung/Makefile
+index de69a75..d844dea 100644
+--- a/arch/arm/boot/dts/samsung/Makefile
++++ b/arch/arm/boot/dts/samsung/Makefile
+@@ -49,6 +49,7 @@ dtb-$(CONFIG_ARCH_S3C64XX) += \
+ 	s3c6410-smdk6410.dtb
+ dtb-$(CONFIG_ARCH_S5L8930) += \
+ 	s5l8930-apple-k48.dtb \
++	s5l8930-apple-k66.dtb \
+ 	s5l8930-apple-n90.dtb
+ dtb-$(CONFIG_ARCH_S5PV210) += \
+ 	s5pv210-aquila.dtb \
+diff --git a/arch/arm/boot/dts/samsung/s5l8930-apple-k66.dts b/arch/arm/boot/dts/samsung/s5l8930-apple-k66.dts
+new file mode 100644
+index 0000000..e13e502
+--- /dev/null
++++ b/arch/arm/boot/dts/samsung/s5l8930-apple-k66.dts
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * K66AP - Apple TV (2nd generation)
++ *
++ * Based on the Apple iPhone 4 (N90AP) and iPad 1 (K48AP) device trees.
++ */
++
++/dts-v1/;
++#include "s5l8930.dtsi"
++
++/ {
++	model = "Apple TV (2nd generation)";
++	compatible = "apple,k66", "samsung,s5l8930";
++
++	chosen {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		bootargs = "console=tty0 loglevel=6 vt.global_cursor_default=0";
++
++		framebuffer@f700000 {
++			compatible = "simple-framebuffer";
++			reg = <0xf700000 (1280 * 720 * 4)>;
++			width = <1280>;
++			height = <720>;
++			stride = <(1280 * 4)>;
++			format = "x8r8g8b8";
++		};
++	};
++
++	memory@0 {
++		device_type = "memory";
++		reg = <0 0x10000000>;
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		fbmem: fbmem@f700000 {
++			reg = <0xf700000 (1280 * 720 * 4)>;
++			no-map;
++		};
++
++		ramoops: ramoops@ffe0000 {
++			compatible = "ramoops";
++			reg = <0xffe0000 0x20000>;
++			record-size = <0x4000>;
++			console-size = <0x4000>;
++		};
++	};
++};

@@ -1,0 +1,97 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "NOTICE"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Buildroot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex rsync wget curl cpio unzip file \
+            libssl-dev libncurses-dev python3 git ca-certificates
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: build/dl
+          key: buildroot-dl-2024.02-${{ hashFiles('external/configs/**', 'external/board/**') }}
+          restore-keys: |
+            buildroot-dl-2024.02-
+
+      - name: Build kernel and rootfs
+        run: make -j"$(nproc)" build
+
+      - name: Build bundle
+        run: make bundle
+
+      - name: Installer sanity
+        run: make installer-check
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodimaOS-atv2
+          path: |
+            dist/CodimaOS-atv2-*.tar.gz
+            dist/CodimaOS-atv2-*.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/CodimaOS-atv2-*.tar.gz
+            dist/CodimaOS-atv2-*.tar.gz.sha256
+          generate_release_notes: true
+
+  kernel-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev python3
+
+      - name: Clone Apple A4 kernel
+        run: |
+          git clone --depth 1 --branch apple-n90 \
+            https://github.com/archeYR/linux.git linux
+          cd linux
+          git apply ../external/board/codima/atv2/patches/linux/0001-arm-dts-samsung-add-Apple-TV-2-k66-DT.patch
+
+      - name: Compile k66 DTB
+        run: |
+          make -C linux ARCH=arm s5l8930_defconfig
+          make -C linux ARCH=arm dtbs -j"$(nproc)"
+          test -s linux/arch/arm/boot/dts/samsung/s5l8930-apple-k66.dtb
+
+      - name: Upload DTB
+        uses: actions/upload-artifact@v4
+        with:
+          name: k66-dtb
+          path: linux/arch/arm/boot/dts/samsung/s5l8930-apple-k66.dtb
