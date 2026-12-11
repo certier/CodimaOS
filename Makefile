@@ -1,4 +1,5 @@
 VERSION ?= $(shell cat VERSION)
+PYTHON ?= python3
 BUILDROOT_TAG ?= 2024.02
 BUILD_DIR ?= $(CURDIR)/build
 BR_DIR := $(BUILD_DIR)/buildroot
@@ -29,8 +30,8 @@ fetch-openiboot:
 	./scripts/fetch-openiboot.sh
 
 installer-check:
-	python3 -m compileall -q installer/codima_install
-	cd installer && python3 -m codima_install.cli --version
+	$(PYTHON) -m compileall -q installer/codima_install
+	PYTHONPATH=installer $(PYTHON) -m codima_install.cli --version
 
 clean:
 	rm -rf build dist

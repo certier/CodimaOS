@@ -21,22 +21,17 @@ fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON="${PYTHON:-python}"
 
-find_device() {
-	termux-usb -l 2>/dev/null |
-		sed -e 's/[][]//g' -e 's/"//g' -e 's/,/\n/g' |
-		sed '/^[[:space:]]*$/d' |
-		head -n 1
-}
+# Termux USB uses decimal vendor/product IDs on the command line.
+DFU_VID=1452   # 0x05ac
+DFU_PID=4647   # 0x1227
+OIB_VID=1317   # 0x0525
+OIB_PID=4736   # 0x1280
 
 run_stage() {
-	local dev
-	dev="$(find_device)"
-	if [ -z "$dev" ]; then
-		echo "No USB device visible. Is the Apple TV in DFU mode?" >&2
-		exit 1
-	fi
+	local vid="$1" pid="$2"
+	shift 2
 	echo
-	echo "==> $dev: $*"
+	echo "==> $vid:$pid: $*"
 	local quoted=()
 	local arg
 	for arg in "$@"; do
@@ -44,11 +39,11 @@ run_stage() {
 	done
 	termux-usb -r -E -e \
 		"cd $(printf '%q' "$HERE") && $PYTHON -m codima_install.cli ${quoted[*]}" \
-		"$dev"
+		"$vid" "$pid"
 }
 
-run_stage pwn
+run_stage "$DFU_VID" "$DFU_PID" pwn
 sleep 2
-run_stage push --bundle "$BUNDLE"
+run_stage "$DFU_VID" "$DFU_PID" push --bundle "$BUNDLE"
 sleep 2
-run_stage boot --bundle "$BUNDLE"
+run_stage "$OIB_VID" "$OIB_PID" boot --bundle "$BUNDLE"

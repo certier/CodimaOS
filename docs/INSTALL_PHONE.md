@@ -63,26 +63,22 @@ push, boot).
 
 ### Manual stages
 
-If the script cannot find the device, run the stages by hand. List the
-device first:
-
-```sh
-termux-usb -l
-# ["/dev/bus/usb/001/002"]
-```
-
-Then, with `D=/dev/bus/usb/001/002`:
+If the script cannot find the device, run the stages by hand. Termux
+accepts decimal vendor/product IDs:
 
 ```sh
 cd ~/CodimaOS/installer
 
-termux-usb -r -E -e "python -m codima_install.cli pwn" "$D"
-termux-usb -r -E -e "python -m codima_install.cli push --bundle ~/codima.tar.gz" "$D"
-termux-usb -r -E -e "python -m codima_install.cli boot --bundle ~/codima.tar.gz" "$D"
+# DFU: 0x05ac:0x1227 = 1452 4647
+termux-usb -r -E -e "python -m codima_install.cli pwn" 1452 4647
+termux-usb -r -E -e "python -m codima_install.cli push --bundle ~/codima.tar.gz" 1452 4647
+
+# openiBoot console: 0x0525:0x1280 = 1317 4736
+termux-usb -r -E -e "python -m codima_install.cli boot --bundle ~/codima.tar.gz" 1317 4736
 ```
 
-Re-list the device between stages; its bus address can change after USB
-re-enumeration.
+You can also pass a device path from `termux-usb -l` instead of the IDs.
+Grant the Android permission dialog whenever it appears.
 
 ## 5. What you should see
 

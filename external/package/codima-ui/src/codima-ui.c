@@ -230,7 +230,7 @@ static void draw_home(void)
 	}
 
 	snprintf(hint, sizeof(hint),
-		 "Up/Down or Volume +/-  navigate      Play/Pause  select      Menu  back");
+		 "Up/Down navigate    Play/Pause select    Menu back");
 	draw_footer(hint);
 }
 
@@ -287,7 +287,7 @@ static void draw_settings(void)
 	char values[6][128];
 
 	snprintf(values[0], sizeof(values[0]), "%dx%d, %d bpp", W, H, fb_bpp);
-	snprintf(values[1], sizeof(values[1]), "%s", finfo.id);
+	snprintf(values[1], sizeof(values[1]), "%.12s", finfo.id);
 	snprintf(values[2], sizeof(values[2]), "%s", uts.release);
 	snprintf(values[3], sizeof(values[3]), "%d device(s)", ninputs);
 	snprintf(values[4], sizeof(values[4]), "RAM only (NAND untouched)");
