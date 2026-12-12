@@ -158,80 +158,104 @@ class Bundle:
     @classmethod
     def load(cls, path: Path, verify: bool = True) -> Bundle:
         path = path.expanduser()
-        if path.is_dir():
-            root = path
-            tmp = None
-        elif path.is_file():
-            if path.stat().st_size > MAX_ARCHIVE_INPUT_BYTES:
-                raise CodimaError("bundle archive exceeds the compressed input limit (256 MiB)")
-            if not tarfile.is_tarfile(path):
-                raise CodimaError(f"bundle not found or not a supported TAR archive: {path}")
-            tmp = Path(tempfile.mkdtemp(prefix="codima-bundle-"))
-            with tarfile.open(path, "r:*") as archive:
-                _safe_extract(archive, tmp)
-            root = tmp
-        else:
-            raise CodimaError(f"bundle not found: {path}")
-
-        manifest_path = root / "manifest.json"
-        if not manifest_path.is_file():
-            raise CodimaError(
-                f"{path} is not a CodimaOS bundle (no manifest.json)"
-            )
-        if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
-            raise CodimaError("bundle manifest is unexpectedly large (> 2 MiB)")
+        tmp: Path | None = None
         try:
-            manifest = json.loads(manifest_path.read_text())
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise CodimaError(f"bundle manifest is not valid UTF-8 JSON: {exc}") from exc
-        if not isinstance(manifest, dict):
-            raise CodimaError("bundle manifest must be a JSON object")
-        if (
-            manifest.get("device") != "AppleTV2,1"
-            or manifest.get("board") != "k66ap"
-            or manifest.get("soc") != "S5L8930"
-        ):
-            raise CodimaError(
-                "unsupported bundle target; expected AppleTV2,1 / k66ap / S5L8930"
-            )
-        if manifest.get("initramfs", "embedded") not in ("embedded", "separate"):
-            raise CodimaError("unsupported initramfs mode in bundle manifest")
-        for key, default in (
-            ("kernel", "zImage"),
-            ("dtb", "s5l8930-apple-k66.dtb"),
-            ("bootloader", "openiboot_appletv2g_0.3.bin"),
-            ("bootloader_display", "openiboot_appletv2g_0.3_display.bin"),
-        ):
-            value = manifest.get(key, default)
-            if not isinstance(value, str) or not value:
-                raise CodimaError(f"bundle manifest '{key}' must be a non-empty path")
-            _safe_child(root, value)
-        files = manifest.get("files", {})
-        if not isinstance(files, dict):
-            raise CodimaError("bundle manifest 'files' must be a JSON object")
-        if len(files) > MAX_ARCHIVE_ENTRIES:
-            raise CodimaError("bundle manifest contains too many file checksums")
-
-        if verify:
-            for name, expected in files.items():
-                candidate = _safe_child(root, name)
-                if not candidate.is_file():
-                    raise CodimaError(f"bundle is missing {name}")
-                if not isinstance(expected, str) or not re.fullmatch(
-                    r"[0-9a-fA-F]{64}", expected
-                ):
-                    raise CodimaError(f"invalid SHA-256 value in bundle manifest for {name}")
-                actual = sha256_file(candidate)
-                if actual.lower() != expected.lower():
+            if path.is_dir():
+                root = path
+            elif path.is_file():
+                if path.stat().st_size > MAX_ARCHIVE_INPUT_BYTES:
                     raise CodimaError(
-                        f"checksum mismatch for {name}: {actual} != {expected}"
+                        "bundle archive exceeds the compressed input limit (256 MiB)"
                     )
-            log(f"verified bundle {manifest.get('name')} {manifest.get('version')}")
+                if not tarfile.is_tarfile(path):
+                    raise CodimaError(
+                        f"bundle not found or not a supported TAR archive: {path}"
+                    )
+                tmp = Path(tempfile.mkdtemp(prefix="codima-bundle-"))
+                with tarfile.open(path, "r:*") as archive:
+                    _safe_extract(archive, tmp)
+                root = tmp
+            else:
+                raise CodimaError(f"bundle not found: {path}")
 
-        bundle = cls(root, manifest)
-        if tmp is not None:
-            bundle._tmp = tmp
-        return bundle
+            manifest_path = root / "manifest.json"
+            if not manifest_path.is_file():
+                raise CodimaError(
+                    f"{path} is not a CodimaOS bundle (no manifest.json)"
+                )
+            if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+                raise CodimaError("bundle manifest is unexpectedly large (> 2 MiB)")
+            try:
+                manifest = json.loads(manifest_path.read_text())
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise CodimaError(
+                    f"bundle manifest is not valid UTF-8 JSON: {exc}"
+                ) from exc
+            if not isinstance(manifest, dict):
+                raise CodimaError("bundle manifest must be a JSON object")
+            if (
+                manifest.get("device") != "AppleTV2,1"
+                or manifest.get("board") != "k66ap"
+                or manifest.get("soc") != "S5L8930"
+            ):
+                raise CodimaError(
+                    "unsupported bundle target; expected AppleTV2,1 / k66ap / S5L8930"
+                )
+            if manifest.get("initramfs", "embedded") not in ("embedded", "separate"):
+                raise CodimaError("unsupported initramfs mode in bundle manifest")
+            for key, default in (
+                ("kernel", "zImage"),
+                ("dtb", "s5l8930-apple-k66.dtb"),
+                ("bootloader", "openiboot_appletv2g_0.3.bin"),
+                ("bootloader_display", "openiboot_appletv2g_0.3_display.bin"),
+            ):
+                value = manifest.get(key, default)
+                if not isinstance(value, str) or not value:
+                    raise CodimaError(
+                        f"bundle manifest '{key}' must be a non-empty path"
+                    )
+                _safe_child(root, value)
+            files = manifest.get("files", {})
+            if not isinstance(files, dict):
+                raise CodimaError("bundle manifest 'files' must be a JSON object")
+            if len(files) > MAX_ARCHIVE_ENTRIES:
+                raise CodimaError(
+                    "bundle manifest contains too many file checksums"
+                )
+
+            if verify:
+                if not files:
+                    raise CodimaError(
+                        "bundle manifest has no SHA-256 file checksum list"
+                    )
+                for name, expected in files.items():
+                    candidate = _safe_child(root, name)
+                    if not candidate.is_file():
+                        raise CodimaError(f"bundle is missing {name}")
+                    if not isinstance(expected, str) or not re.fullmatch(
+                        r"[0-9a-fA-F]{64}", expected
+                    ):
+                        raise CodimaError(
+                            f"invalid SHA-256 value in bundle manifest for {name}"
+                        )
+                    actual = sha256_file(candidate)
+                    if actual.lower() != expected.lower():
+                        raise CodimaError(
+                            f"checksum mismatch for {name}: {actual} != {expected}"
+                        )
+                log(
+                    f"verified bundle {manifest.get('name')} "
+                    f"{manifest.get('version')}"
+                )
+
+            bundle = cls(root, manifest)
+            if tmp is not None:
+                bundle._tmp = tmp
+            return bundle
+        except BaseException:
+            if tmp is not None:
+                shutil.rmtree(tmp, ignore_errors=True)
+            raise
 
     def _pick(self, *names: str) -> Path | None:
         for name in names:
