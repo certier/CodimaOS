@@ -18,7 +18,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from . import __version__, dfu, oibc, shatter
+from . import dfu, oibc, shatter, __version__
 from .util import CodimaError, human_size, log, platform_hint, sha256_file
 
 
