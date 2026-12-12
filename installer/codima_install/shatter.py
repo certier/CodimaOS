@@ -61,17 +61,23 @@ def generate_payload() -> bytes:
 
 
 def _acquire(serial_match: str | None = None, timeout: float = 8.0):
+    """Acquire a DFU interface, optionally selecting a specific Apple ECID."""
     deadline = time.time() + timeout
     while True:
-        dev = usb.core.find(idVendor=dfu.APPLE_VID, idProduct=dfu.DFU_PID)
-        if dev is not None:
+        devices = usb.core.find(
+            find_all=True,
+            idVendor=dfu.APPLE_VID,
+            idProduct=dfu.DFU_PID,
+        )
+        for dev in devices or ():
             serial = dfu.serial_of(dev)
-            if serial_match is None or serial_match in serial:
+            if serial_match is None or serial_match.casefold() in serial.casefold():
                 return dev
+            dfu.release(dev)
         if time.time() >= deadline:
             raise CodimaError(
-                "DFU device disappeared during the exploit. Re-enter DFU "
-                "mode and try again."
+                "The original Apple TV DFU device disappeared during the exploit. "
+                "Re-enter DFU mode and try again."
             )
         time.sleep(0.05)
 
@@ -84,7 +90,7 @@ def _ecid_match(serial: str) -> str:
             "The Apple DFU serial descriptor did not expose an ECID; "
             "refusing to continue across USB re-enumeration without a stable device identity."
         )
-    return f"ECID:{match.group(1)}"
+    return match.group(0)
 
 
 def _run_on_dfu(action, serial_match: str):
