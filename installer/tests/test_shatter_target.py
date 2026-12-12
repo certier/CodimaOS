@@ -1,0 +1,59 @@
+from unittest import TestCase, mock
+
+from codima_install import shatter
+from codima_install.util import CodimaError
+
+VALID_SERIAL = (
+    "CPID:8930 CPRV:20 CPFM:03 SCEP:02 BDID:10 ECID:00001234 "
+    "SRTG:[iBoot-574.4]"
+)
+
+
+class FakeDfuDevice:
+    def __init__(self, serial: str):
+        self.serial_number = serial
+
+
+class ShatterTargetValidationTests(TestCase):
+    def test_only_shatter_marker_counts_as_shatter_pwned(self):
+        self.assertTrue(shatter.is_pwned(VALID_SERIAL + " PWND:[SHAtter]"))
+        self.assertFalse(shatter.is_pwned(VALID_SERIAL + " PWND:[limera1n]"))
+        self.assertFalse(shatter.is_pwned(VALID_SERIAL + " PWND:[checkm8]"))
+
+    def test_rejects_other_chip_even_when_pwned(self):
+        with self.assertRaises(CodimaError):
+            shatter.check_device("CPID:8940 SRTG:[iBoot-838.3] PWND:[checkm8]")
+
+    def test_rejects_wrong_secure_rom_revision_even_when_pwned(self):
+        with self.assertRaises(CodimaError):
+            shatter.check_device(
+                "CPID:8930 SRTG:[iBoot-574.5] PWND:[SHAtter]"
+            )
+
+    @mock.patch.object(shatter.dfu, "release")
+    @mock.patch.object(shatter.dfu, "acquire_dfu")
+    def test_rejects_other_exploit_marker_before_any_exploit_transfer(
+        self, acquire_dfu, release
+    ):
+        device = FakeDfuDevice(VALID_SERIAL + " PWND:[limera1n]")
+        acquire_dfu.return_value = device
+
+        with self.assertRaises(CodimaError):
+            shatter.exploit(log=lambda _message: None)
+
+        acquire_dfu.assert_called_once_with(timeout=5.0)
+        release.assert_called_once_with(device)
+
+    @mock.patch.object(shatter, "log")
+    @mock.patch.object(shatter.dfu, "release")
+    @mock.patch.object(shatter.dfu, "acquire_dfu")
+    def test_supported_shatter_pwned_device_is_not_exploited_again(
+        self, acquire_dfu, release, _log
+    ):
+        device = FakeDfuDevice(VALID_SERIAL + " PWND:[SHAtter]")
+        acquire_dfu.return_value = device
+
+        self.assertFalse(shatter.exploit(timeout=12.0))
+
+        acquire_dfu.assert_called_once_with(timeout=12.0)
+        release.assert_called_once_with(device)
