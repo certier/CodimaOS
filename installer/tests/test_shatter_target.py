@@ -12,6 +12,10 @@ VALID_SERIAL = (
 class FakeDfuDevice:
     def __init__(self, serial: str):
         self.serial_number = serial
+        self.configuration_selected = False
+
+    def set_configuration(self):
+        self.configuration_selected = True
 
 
 class ShatterTargetValidationTests(TestCase):
@@ -65,18 +69,44 @@ class ShatterTargetValidationTests(TestCase):
 
     @mock.patch.object(shatter, "log")
     @mock.patch.object(shatter.dfu, "release")
-    @mock.patch.object(shatter.dfu, "acquire_dfu")
+    @mock.patch.object(shatter, "acquire_target")
     def test_rejects_other_exploit_marker_before_any_exploit_transfer(
-        self, acquire_dfu, release, _log
+        self, acquire_target, release, _log
     ):
         device = FakeDfuDevice(VALID_SERIAL + " PWND:[limera1n]")
-        acquire_dfu.return_value = device
+        acquire_target.return_value = (device, device.serial_number)
 
         with self.assertRaises(CodimaError):
             shatter.exploit()
 
-        acquire_dfu.assert_called_once_with(timeout=5.0)
+        acquire_target.assert_called_once_with(timeout=5.0)
         release.assert_called_once_with(device)
+
+    @mock.patch.object(shatter.dfu, "release")
+    @mock.patch.object(shatter.dfu, "serial_of")
+    @mock.patch.object(shatter.usb.core, "find")
+    def test_acquire_target_skips_other_apple_board_and_selects_atv2(
+        self, find, serial_of, release
+    ):
+        other = FakeDfuDevice(
+            "CPID:8930 BDID:00 ECID:OTHER SRTG:[iBoot-574.4]"
+        )
+        target = FakeDfuDevice(VALID_SERIAL)
+        find.return_value = iter((other, target))
+        serial_of.side_effect = (other.serial_number, target.serial_number)
+
+        acquired, serial = shatter.acquire_target(timeout=0.01)
+
+        self.assertIs(acquired, target)
+        self.assertEqual(serial, VALID_SERIAL)
+        self.assertFalse(other.configuration_selected)
+        self.assertTrue(target.configuration_selected)
+        find.assert_called_once_with(
+            find_all=True,
+            idVendor=shatter.dfu.APPLE_VID,
+            idProduct=shatter.dfu.DFU_PID,
+        )
+        release.assert_called_once_with(other)
 
     @mock.patch.object(shatter.dfu, "release")
     @mock.patch.object(shatter.dfu, "serial_of")
@@ -104,14 +134,14 @@ class ShatterTargetValidationTests(TestCase):
 
     @mock.patch.object(shatter, "log")
     @mock.patch.object(shatter.dfu, "release")
-    @mock.patch.object(shatter.dfu, "acquire_dfu")
+    @mock.patch.object(shatter, "acquire_target")
     def test_supported_shatter_pwned_device_is_not_exploited_again(
-        self, acquire_dfu, release, _log
+        self, acquire_target, release, _log
     ):
         device = FakeDfuDevice(VALID_SERIAL + " PWND:[SHAtter]")
-        acquire_dfu.return_value = device
+        acquire_target.return_value = (device, device.serial_number)
 
         self.assertFalse(shatter.exploit(timeout=12.0))
 
-        acquire_dfu.assert_called_once_with(timeout=12.0)
+        acquire_target.assert_called_once_with(timeout=12.0)
         release.assert_called_once_with(device)
