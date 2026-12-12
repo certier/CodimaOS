@@ -1,8 +1,9 @@
 import tempfile
 import unittest
-import usb.core
 from pathlib import Path
 from unittest import mock
+
+import usb.core
 
 from codima_install import dfu
 
@@ -32,10 +33,9 @@ class DfuHandoffTests(unittest.TestCase):
 
     def test_abort_failure_is_non_fatal_after_a4_boot_request(self):
         device = FakeDfuDevice(fail_request=4)
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            mock.patch("codima_install.dfu.log") as log,
-        ):
+        with tempfile.TemporaryDirectory() as directory, mock.patch(
+            "codima_install.dfu.log"
+        ) as log:
             dfu.upload_bootloader(device, self.make_image(directory))
 
         self.assertEqual(
@@ -50,26 +50,25 @@ class DfuHandoffTests(unittest.TestCase):
         )
 
     def test_a4_boot_request_failure_is_fatal_and_does_not_abort(self):
-        with tempfile.TemporaryDirectory() as directory:
+        expected_error = self.assertRaises(usb.core.USBError)
+        with tempfile.TemporaryDirectory() as directory, expected_error:
             device = FakeDfuDevice(fail_request=8)
-            with self.assertRaises(usb.core.USBError):
-                dfu.upload_bootloader(device, self.make_image(directory))
+            dfu.upload_bootloader(device, self.make_image(directory))
 
         self.assertEqual([call[1] for call in device.calls], [1, 1, 8])
 
     def test_final_dnload_failure_stops_before_a4_boot_request(self):
-        with tempfile.TemporaryDirectory() as directory:
+        expected_error = self.assertRaises(usb.core.USBError)
+        with tempfile.TemporaryDirectory() as directory, expected_error:
             device = FakeDfuDevice(fail_empty_dnload=True)
-            with self.assertRaises(usb.core.USBError):
-                dfu.upload_bootloader(device, self.make_image(directory))
+            dfu.upload_bootloader(device, self.make_image(directory))
 
         self.assertEqual([call[1] for call in device.calls], [1, 1])
 
     def test_a4_handoff_uses_primepwn_100ms_control_timeouts(self):
         device = FakeDfuDevice()
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            mock.patch("codima_install.dfu.log"),
+        with tempfile.TemporaryDirectory() as directory, mock.patch(
+            "codima_install.dfu.log"
         ):
             dfu.upload_bootloader(device, self.make_image(directory))
 
