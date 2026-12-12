@@ -6,6 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGES="${1:-$ROOT/build/output/images}"
 VERSION="${VERSION:-$(cat "$ROOT/VERSION")}"
 BOOTLOADER="$ROOT/bootloader/openiboot_appletv2g_0.3.bin"
+BOOTLOADER_DISPLAY="$ROOT/bootloader/openiboot_appletv2g_0.3_display.bin"
 DIST="$ROOT/dist"
 STAGE="$DIST/stage"
 
@@ -13,7 +14,7 @@ KERNEL="$IMAGES/zImage"
 DTB="$IMAGES/s5l8930-apple-k66.dtb"
 ROOTFS="$IMAGES/rootfs.cpio.gz"
 
-for f in "$KERNEL" "$DTB" "$ROOTFS" "$BOOTLOADER"; do
+for f in "$KERNEL" "$DTB" "$ROOTFS" "$BOOTLOADER" "$BOOTLOADER_DISPLAY"; do
 	if [ ! -s "$f" ]; then
 		echo "error: missing $f" >&2
 		exit 1
@@ -27,6 +28,7 @@ cp "$KERNEL" "$STAGE/zImage"
 cp "$DTB" "$STAGE/s5l8930-apple-k66.dtb"
 cp "$ROOTFS" "$STAGE/rootfs.cpio.gz"
 cp "$BOOTLOADER" "$STAGE/$(basename "$BOOTLOADER")"
+cp "$BOOTLOADER_DISPLAY" "$STAGE/$(basename "$BOOTLOADER_DISPLAY")"
 
 cat "$KERNEL" "$DTB" > "$STAGE/codima-zimage-dtb"
 
@@ -65,6 +67,7 @@ manifest = {
     "kernel": "zImage",
     "dtb": "s5l8930-apple-k66.dtb",
     "bootloader": "openiboot_appletv2g_0.3.bin",
+    "bootloader_display": "openiboot_appletv2g_0.3_display.bin",
     "initramfs": "embedded",
     "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "commit": commit,

@@ -1,6 +1,7 @@
 # /etc/inittab - CodimaOS
 ::sysinit:/bin/mount -a
 ::sysinit:/bin/hostname -F /etc/hostname
+::sysinit:/etc/init.d/rcS
 ::sysinit:/bin/dmesg -n 4
 ::respawn:/usr/bin/codima-ui
 ::shutdown:/bin/umount -a -r

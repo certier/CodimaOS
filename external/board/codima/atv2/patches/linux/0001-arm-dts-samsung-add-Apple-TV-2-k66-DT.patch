@@ -35,7 +35,7 @@ index 0000000..e13e502
 +		#size-cells = <1>;
 +		ranges;
 +
-+		bootargs = "console=tty0 loglevel=6 vt.global_cursor_default=0";
++		bootargs = "console=tty0 loglevel=6 vt.global_cursor_default=0 consoleblank=0";
 +
 +		framebuffer@f700000 {
 +			compatible = "simple-framebuffer";

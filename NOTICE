@@ -10,6 +10,14 @@ openiBoot (GPL-3.0-or-later)
   Source: https://github.com/archeYR/openiBoot (branch with A4 aTV2G support).
   SHA-256: 3e6ddad1ab7b994eca74348c5e1194ab8b25806c22272b32fa16912ee1df1745
 
+  bootloader/openiboot_appletv2g_0.3_display.bin is an experimental
+  locally built aTV2G openiBoot with the RGBOUT display path enabled and
+  the framebuffer pinned to 0xf700000. Source: same project, commit
+  866562f, plus bootloader/openiboot-atv2-display.patch. It is built by
+  scripts/build-openiboot-display.sh and is only sent over USB when the
+  user passes --display-bootloader.
+  SHA-256: 7282c68e34d6dda2329fff33624445286821df990a8f105d741202ca3b4a0aa7
+
 ipwndfu / SHAtter (GPL-3.0)
   https://github.com/axi0mX/ipwndfu
   installer/codima_install/data/SHAtter-shellcode.bin is the 372-byte

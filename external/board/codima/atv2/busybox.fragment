@@ -1,1 +1,4 @@
 # CONFIG_TC is not set
+# USB rescue console over the g_ether gadget
+CONFIG_TELNETD=y
+CONFIG_FEATURE_TELNETD_STANDALONE=y

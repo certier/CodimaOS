@@ -58,6 +58,16 @@ cd ~/CodimaOS/installer
 bash termux-install.sh ~/codima.tar.gz
 ```
 
+If the TV stays black after a normal install, retry with the experimental
+RGBOUT bootloader (see `docs/ARCHITECTURE.md`, "Display bring-up"):
+
+```sh
+termux-usb -r -E -e "python -m codima_install.cli install --bundle ~/codima.tar.gz --display-bootloader" 1452 4647
+```
+
+The normal install remains the default; the experimental loader is sent only
+for that run.
+
 Grant the USB permission dialog each time it appears (three times: pwn,
 push, boot).
 
@@ -99,8 +109,25 @@ repeat `pwn`, `push`, and `boot`.
 | Permission denied | Use `termux-usb -r -E -e ...`; grant the dialog; update Termux packages |
 | `SHAtter did not take` | Re-enter DFU, try a different USB port/cable, retry |
 | openiBoot never appears | Re-run `push`; check the device is an `AppleTV2,1` (serial `CPID:8930`) |
-| TV stays black | Kernel/DTB or framebuffer mismatch; capture the TFTP-style console logs with a Linux host and open an issue |
+| TV stays black | Retry with `--display-bootloader`; if it still fails, the kernel/DTB or framebuffer address needs adjusting |
 | Remote does nothing | The ATV2 internal IR path is not wired up yet; see `docs/REMOTE.md` |
+| TV black but USB device appears | Rescue shell: on the host set `192.168.42.1/24` on the new USB interface, then `telnet 192.168.42.2`; log in as `root` / `codima` and run `dmesg` |
+
+## USB rescue console
+
+The kernel's built-in `g_ether` gadget exposes a USB Ethernet interface on
+the Apple TV side (`usb0`, `192.168.42.2/24`). The initramfs starts
+BusyBox `telnetd` on it, so a machine whose HDMI output is missing can still
+be inspected:
+
+```sh
+sudo ip addr add 192.168.42.1/24 dev usb0
+telnet 192.168.42.2
+```
+
+Log in as `root` (password `codima`) and run `dmesg`, `cat /proc/fb`, or
+`fbset`. This interface exists only on the USB cable and is not reachable
+from a normal network.
 
 ## Safety
 

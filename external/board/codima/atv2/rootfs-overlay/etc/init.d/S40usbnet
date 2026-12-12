@@ -1,0 +1,21 @@
+#!/bin/sh
+# Bring up the USB gadget Ethernet interface and a telnet rescue shell.
+# The link is USB-only (the Apple TV 2 has no Ethernet port).
+case "$1" in
+	start)
+		for _ in $(seq 1 50); do
+			[ -e /sys/class/net/usb0 ] && break
+			sleep 0.1
+		done
+		if [ -e /sys/class/net/usb0 ]; then
+			ifconfig usb0 192.168.42.2 netmask 255.255.255.0 up
+			telnetd -l /bin/login
+		fi
+		;;
+	stop)
+		;;
+	*)
+		echo "usage: $0 {start|stop}"
+		exit 1
+		;;
+esac

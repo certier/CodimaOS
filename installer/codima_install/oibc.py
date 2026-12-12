@@ -122,7 +122,7 @@ class OiBC:
              boot: bool = True) -> None:
         self.send_file(kernel)
         reply = self.command(
-            'kernel "console=tty0 loglevel=6 vt.global_cursor_default=0"'
+            'kernel "console=tty0 loglevel=6 vt.global_cursor_default=0 consoleblank=0"'
         )
         if "error" in reply.lower():
             warn("openiBoot reported an error setting the kernel")

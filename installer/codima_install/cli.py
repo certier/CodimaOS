@@ -174,6 +174,19 @@ class Bundle:
             )
         return loader
 
+    @property
+    def display_bootloader(self) -> Path:
+        loader = self._pick(
+            self.manifest.get("bootloader_display", ""),
+            "openiboot_appletv2g_0.3_display.bin",
+        )
+        if loader is None:
+            raise CodimaError(
+                "this bundle has no experimental display bootloader; "
+                "rebuild the bundle with scripts/mk-bundle.sh"
+            )
+        return loader
+
 
 def _stage(bundle: Bundle) -> bytes:
     kernel = bundle.kernel.read_bytes()
@@ -185,6 +198,10 @@ def _stage(bundle: Bundle) -> bytes:
 
 def cmd_install(args: argparse.Namespace) -> int:
     bundle = Bundle.load(Path(args.bundle), verify=not args.skip_verify)
+    loader = (
+        bundle.display_bootloader if args.display_bootloader
+        else bundle.bootloader
+    )
     kernel = _stage(bundle)
     initrd = None
     if bundle.manifest.get("initramfs") == "separate":
@@ -210,7 +227,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             "DFU device is not pwned; run without --no-exploit so SHAtter "
             "can prepare it."
         )
-    dfu.upload_bootloader(dev, bundle.bootloader)
+    log(f"openiBoot: {loader.name}")
+    dfu.upload_bootloader(dev, loader)
     dfu.release(dev)
 
     time.sleep(1.0)
@@ -233,13 +251,18 @@ def cmd_install(args: argparse.Namespace) -> int:
 
 def cmd_push(args: argparse.Namespace) -> int:
     bundle = Bundle.load(Path(args.bundle), verify=not args.skip_verify)
+    loader = (
+        bundle.display_bootloader if args.display_bootloader
+        else bundle.bootloader
+    )
     dev = dfu.acquire_dfu(timeout=args.wait)
     serial = dfu.serial_of(dev)
     if not shatter.is_pwned(serial):
         raise CodimaError(
             "DFU device is not pwned; run the `pwn` stage first."
         )
-    dfu.upload_bootloader(dev, bundle.bootloader)
+    log(f"openiBoot: {loader.name}")
+    dfu.upload_bootloader(dev, loader)
     dfu.release(dev)
     return 0
 
@@ -322,6 +345,8 @@ def build_parser() -> argparse.ArgumentParser:
     push.add_argument("--bundle", required=True)
     push.add_argument("--wait", type=float, default=60.0)
     push.add_argument("--skip-verify", action="store_true")
+    push.add_argument("--display-bootloader", action="store_true",
+                      help="send the experimental RGBOUT display bootloader")
     push.set_defaults(func=cmd_push)
 
     boot = sub.add_parser("boot", help="push the kernel and boot CodimaOS")
@@ -341,6 +366,8 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--skip-verify", action="store_true")
     install.add_argument("--external-initrd", action="store_true",
                          help="send the initramfs separately (experimental)")
+    install.add_argument("--display-bootloader", action="store_true",
+                         help="send the experimental RGBOUT display bootloader")
     install.set_defaults(func=cmd_install)
 
     unpack = sub.add_parser("unpack", help="extract and verify a bundle")

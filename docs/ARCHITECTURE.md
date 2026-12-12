@@ -35,6 +35,7 @@ installed to NAND by CodimaOS.
 | `s5l8930-apple-k66.dtb` | Apple TV 2 device tree |
 | `rootfs.cpio.gz` | Buildroot initramfs (also embedded in the kernel) |
 | `openiboot_appletv2g_0.3.bin` | prebuilt openiBoot payload |
+| `openiboot_appletv2g_0.3_display.bin` | experimental openiBoot with ATV2 RGBOUT init |
 | `manifest.json` | hashes, version, board metadata |
 
 The kernel is configured with `CONFIG_ARM_APPENDED_DTB=y`, so the DTB is
@@ -69,13 +70,37 @@ the kernel runs, this is the first value to check.
 
 `CONFIG_ARM_ATAG_DTB_COMPAT` is already enabled by the defconfig. openiBoot
 passes ATAGs (memory, cmdline, initrd), which the zImage folds into the
-appended DTB. Our DT bootargs (`console=tty0 ...`) are extended with
-openiBoot's default `console=tty root=/dev/ram0 init=/init rw`.
+appended DTB. The installer sends openiBoot an explicit quoted command line
+(`console=tty0 ... consoleblank=0`) so it does not fall back to its generic
+`console=tty root=/dev/ram0 init=/init rw` string.
+
+## Display bring-up
+
+The upstream openiBoot aTV2G port deliberately returns early from
+`displaypipe_init()` for the ATV2 720p panel, so it never programs the
+RGBOUT/display pipe. The stock installer therefore relies on the framebuffer
+that iBoot left running before DFU, which is why the DTB uses
+`0xf700000`.
+
+If that framebuffer is not preserved on a particular unit, the bundle also
+contains `openiboot_appletv2g_0.3_display.bin`. It is built by
+`scripts/build-openiboot-display.sh` from the same upstream source with:
+
+- the ATV2 early return removed, enabling the existing RGBOUT path;
+- the openiBoot framebuffer pinned to `CLCD_FRAMEBUFFER` (physical
+  `0xf700000`) instead of the heap;
+- a bounded RGBOUT reset wait so a missing clock cannot hang the boot.
+
+This bootloader is experimental and is only sent over USB when
+`install --display-bootloader` is used. It is never flashed to NAND.
 
 ## Userland
 
 - Buildroot 2024.02 external tree (`external/`), musl, BusyBox.
-- `/etc/inittab` starts `codima-ui` on tty1.
+- `/etc/inittab` starts `codima-ui` as the foreground UI.
+- `/etc/init.d/S40usbnet` brings up the built-in `g_ether` gadget as
+  `usb0` (192.168.42.2/24) and starts BusyBox `telnetd` for a rescue
+  shell over the USB cable.
 - `codima-ui` is a dependency-free C framebuffer shell. It draws into an
   in-RAM canvas and blits to `/dev/fb0`, and reads `struct input_event`
   from every `/dev/input/event*` device.
