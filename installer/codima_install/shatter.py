@@ -109,6 +109,7 @@ def has_foreign_pwned_marker(serial: str) -> bool:
 def _has_serial_field(serial: str, field: str) -> bool:
     return field in serial.split()
 
+
 def check_device(serial: str) -> None:
     if not _has_serial_field(serial, SUPPORTED_CPID):
         raise CodimaError(
@@ -125,6 +126,7 @@ def check_device(serial: str) -> None:
             "Device is not in SecureROM DFU mode (expected "
             f"{REQUIRED_SRTG}). Serial: {serial}"
         )
+
 
 def exploit(timeout: float = 5.0) -> bool:
     """Run SHAtter, returning True when it newly pwns the device.
