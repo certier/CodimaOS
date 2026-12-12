@@ -1,9 +1,8 @@
 import tempfile
 import unittest
-from unittest import mock
-from pathlib import Path
-
 import usb.core
+from pathlib import Path
+from unittest import mock
 
 from codima_install import dfu
 
@@ -32,10 +31,12 @@ class DfuHandoffTests(unittest.TestCase):
         return image
 
     def test_abort_failure_is_non_fatal_after_a4_boot_request(self):
-        with tempfile.TemporaryDirectory() as directory:
-            device = FakeDfuDevice(fail_request=4)
-            with mock.patch("codima_install.dfu.log") as log:
-                dfu.upload_bootloader(device, self.make_image(directory))
+        device = FakeDfuDevice(fail_request=4)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("codima_install.dfu.log") as log,
+        ):
+            dfu.upload_bootloader(device, self.make_image(directory))
 
         self.assertEqual(
             [call[1] for call in device.calls],
@@ -65,10 +66,12 @@ class DfuHandoffTests(unittest.TestCase):
         self.assertEqual([call[1] for call in device.calls], [1, 1])
 
     def test_a4_handoff_uses_primepwn_100ms_control_timeouts(self):
-        with tempfile.TemporaryDirectory() as directory:
-            device = FakeDfuDevice()
-            with mock.patch("codima_install.dfu.log"):
-                dfu.upload_bootloader(device, self.make_image(directory))
+        device = FakeDfuDevice()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("codima_install.dfu.log"),
+        ):
+            dfu.upload_bootloader(device, self.make_image(directory))
 
         self.assertEqual(
             [call[5] for call in device.calls[-3:]],
