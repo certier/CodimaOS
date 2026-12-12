@@ -6,13 +6,15 @@ from unittest import mock
 import usb.core
 
 from codima_install import dfu
+from codima_install.util import CodimaError
 
 
 class FakeDfuDevice:
-    def __init__(self, fail_request=None, fail_empty_dnload=False):
+    def __init__(self, fail_request=None, fail_empty_dnload=False, reset_result=0):
         self.calls = []
         self.fail_request = fail_request
         self.fail_empty_dnload = fail_empty_dnload
+        self.reset_result = reset_result
 
     def ctrl_transfer(
         self, request_type, request, value, index, data, timeout_ms
@@ -22,7 +24,9 @@ class FakeDfuDevice:
             raise usb.core.USBError("device disconnected")
         if request == 1 and data == b"" and self.fail_empty_dnload:
             raise usb.core.USBError("finalize stalled")
-        return len(data) if data is not None else 0
+        if request == 4:
+            return self.reset_result
+        return len(data) if isinstance(data, (bytes, bytearray)) else 0
 
 
 class DfuHandoffTests(unittest.TestCase):
@@ -30,6 +34,28 @@ class DfuHandoffTests(unittest.TestCase):
         image = Path(directory) / "openiboot.bin"
         image.write_bytes(b"test-openiboot")
         return image
+
+    def test_counter_reset_requires_a_zero_length_success_response(self):
+        device = FakeDfuDevice()
+        dfu.reset_counters(device)
+        self.assertEqual(
+            device.calls,
+            [(0x21, 4, 0, 0, 0, 1000)],
+        )
+
+    def test_counter_reset_stall_stops_before_shatter_continues(self):
+        device = FakeDfuDevice(fail_request=4)
+        with self.assertRaisesRegex(CodimaError, "counter reset"):
+            dfu.reset_counters(device)
+        self.assertEqual(
+            device.calls,
+            [(0x21, 4, 0, 0, 0, 1000)],
+        )
+
+    def test_counter_reset_rejects_nonzero_transfer_length(self):
+        device = FakeDfuDevice(reset_result=1)
+        with self.assertRaisesRegex(CodimaError, "unexpected length 1"):
+            dfu.reset_counters(device)
 
     def test_abort_failure_is_non_fatal_after_a4_boot_request(self):
         device = FakeDfuDevice(fail_request=4)

@@ -73,7 +73,17 @@ def serial_of(dev) -> str:
 
 
 def reset_counters(dev) -> None:
-    dev.ctrl_transfer(0x21, 4, 0, 0, 0, 1000)
+    try:
+        result = dev.ctrl_transfer(0x21, 4, 0, 0, 0, 1000)
+    except usb.core.USBError as exc:
+        raise CodimaError(
+            "DFU counter reset (0x21/4) failed; stopping SHAtter before continuing."
+        ) from exc
+    if result != 0:
+        raise CodimaError(
+            "DFU counter reset (0x21/4) returned unexpected "
+            f"length {result} (expected 0)"
+        )
 
 
 def usb_reset(dev) -> None:
