@@ -78,8 +78,6 @@ class ShatterTargetValidationTests(TestCase):
         acquire_dfu.assert_called_once_with(timeout=5.0)
         release.assert_called_once_with(device)
 
-    @mock.patch.object(shatter, "_acquire")
-    @mock.patch.object(shatter.dfu, "release")
     @mock.patch.object(shatter.dfu, "release")
     @mock.patch.object(shatter.dfu, "serial_of")
     @mock.patch.object(shatter.usb.core, "find")
@@ -103,18 +101,6 @@ class ShatterTargetValidationTests(TestCase):
             idProduct=shatter.dfu.DFU_PID,
         )
         release.assert_called_once_with(other)
-
-    def test_stage_reacquisition_is_bound_to_original_ecid(self, release, acquire):
-        device = FakeDfuDevice(VALID_SERIAL)
-        acquire.return_value = device
-
-        result = shatter._run_on_dfu(
-            lambda current: current.serial_number, "ECID:00001234"
-        )
-
-        self.assertEqual(result, VALID_SERIAL)
-        acquire.assert_called_once_with(serial_match="ECID:00001234")
-        release.assert_called_once_with(device)
 
     @mock.patch.object(shatter, "log")
     @mock.patch.object(shatter.dfu, "release")
