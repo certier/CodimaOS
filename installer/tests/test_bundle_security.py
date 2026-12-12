@@ -1,4 +1,5 @@
 import io
+import json
 import tarfile
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from codima_install.cli import (
     MAX_ARCHIVE_INPUT_BYTES,
     MAX_MANIFEST_BYTES,
     Bundle,
+    _safe_child,
     _safe_extract,
 )
 from codima_install.util import CodimaError
@@ -74,6 +76,50 @@ class BundleSecurityTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(CodimaError, "manifest is unexpectedly large"):
                 Bundle.load(root, verify=False)
+
+    def test_bundle_picker_rejects_paths_outside_the_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root = parent / "bundle"
+            root.mkdir()
+            (parent / "outside.bin").write_bytes(b"external")
+            with self.assertRaisesRegex(CodimaError, "unsafe or non-canonical"):
+                _safe_child(root, "../outside.bin")
+
+    def test_rejects_wrong_target_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {
+                "name": "CodimaOS",
+                "version": "0.1.0",
+                "device": "AppleTV1,1",
+                "board": "k66ap",
+                "soc": "S5L8930",
+                "initramfs": "embedded",
+                "files": {},
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(CodimaError, "unsupported bundle target"):
+                Bundle.load(root, verify=False)
+
+    def test_rejects_manifest_checksum_path_traversal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root = parent / "bundle"
+            root.mkdir()
+            (parent / "outside.bin").write_bytes(b"external")
+            manifest = {
+                "name": "CodimaOS",
+                "version": "0.1.0",
+                "device": "AppleTV2,1",
+                "board": "k66ap",
+                "soc": "S5L8930",
+                "initramfs": "embedded",
+                "files": {"../outside.bin": "0" * 64},
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(CodimaError, "unsafe or non-canonical"):
+                Bundle.load(root, verify=True)
 
     def test_standard_openiboot_is_pinned_even_without_manifest_checksums(self):
         with tempfile.TemporaryDirectory() as directory:
