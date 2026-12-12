@@ -24,6 +24,13 @@ class ShatterTargetValidationTests(TestCase):
         with self.assertRaises(CodimaError):
             shatter.check_device("CPID:8940 SRTG:[iBoot-838.3] PWND:[checkm8]")
 
+    def test_rejects_different_a4_board_even_when_pwned(self):
+        with self.assertRaises(CodimaError):
+            shatter.check_device(
+                "CPID:8930 CPRV:20 BDID:00 ECID:00001234 "
+                "SRTG:[iBoot-574.4] PWND:[SHAtter]"
+            )
+
     def test_rejects_wrong_secure_rom_revision_even_when_pwned(self):
         with self.assertRaises(CodimaError):
             shatter.check_device(
