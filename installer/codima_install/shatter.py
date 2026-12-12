@@ -102,17 +102,17 @@ def is_pwned(serial: str) -> bool:
 
 
 def check_device(serial: str) -> None:
-    if not re.search(r"(?:^|\\s)CPID:8930(?:\\s|$)", serial):
+    if not re.search(r"(?:^|\s)CPID:8930(?:\s|$)", serial):
         raise CodimaError(
             "CodimaOS requires the S5L8930 Apple A4. "
             f"Device serial: {serial}"
         )
-    if not re.search(r"(?:^|\\s)BDID:10(?:\\s|$)", serial):
+    if not re.search(r"(?:^|\s)BDID:10(?:\s|$)", serial):
         raise CodimaError(
             "This is not an AppleTV2,1 board (expected BDID 0x10). "
             f"Device serial: {serial}"
         )
-    if not re.search(r"(?:^|\\s)SRTG:\\[iBoot-574\\.4\\](?:\\s|$)", serial):
+    if not re.search(r"(?:^|\s)SRTG:\[iBoot-574\.4\](?:\s|$)", serial):
         raise CodimaError(
             "Device is not in SecureROM DFU mode (expected "
             f"{REQUIRED_SRTG}). Serial: {serial}"
