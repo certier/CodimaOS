@@ -1,5 +1,7 @@
 import io
 import tarfile
+import tempfile
+import unittest
 from pathlib import Path
 
 from codima_install.cli import (
@@ -24,81 +26,64 @@ def make_tar(entries: list[tuple[str, bytes, bytes | None]]) -> bytes:
     return stream.getvalue()
 
 
-def run_safe_extract(tmp_path: Path, archive_bytes: bytes) -> None:
+def run_safe_extract(dest: Path, archive_bytes: bytes) -> None:
     with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as archive:
-        _safe_extract(archive, tmp_path)
+        _safe_extract(archive, dest)
 
 
-def test_rejects_duplicate_normalized_paths(tmp_path: Path) -> None:
-    archive_bytes = make_tar(
-        [
-            ("./same.bin", b"first", None),
-            ("same.bin", b"second", None),
+class BundleSecurityTests(unittest.TestCase):
+    def test_rejects_duplicate_normalized_paths(self):
+        archive_bytes = make_tar(
+            [
+                ("./same.bin", b"first", None),
+                ("same.bin", b"second", None),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(CodimaError, "duplicate path"):
+                run_safe_extract(Path(directory), archive_bytes)
+
+    def test_rejects_too_many_entries(self):
+        entries = [
+            (f"entry-{index}", b"", None)
+            for index in range(MAX_ARCHIVE_ENTRIES + 1)
         ]
-    )
-    try:
-        run_safe_extract(tmp_path, archive_bytes)
-    except CodimaError as exc:
-        assert "duplicate path" in str(exc)
-    else:
-        raise AssertionError("duplicate archive path was accepted")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(CodimaError, "too many archive entries"):
+                run_safe_extract(Path(directory), make_tar(entries))
+
+    def test_rejects_tar_special_file_types(self):
+        archive_bytes = make_tar([("fifo", b"", tarfile.FIFOTYPE)])
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(CodimaError, "special file"):
+                run_safe_extract(Path(directory), archive_bytes)
+
+    def test_rejects_sparse_oversized_archive_before_opening(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "oversized.tar"
+            with archive_path.open("wb") as output:
+                output.truncate(MAX_ARCHIVE_INPUT_BYTES + 1)
+            with self.assertRaisesRegex(CodimaError, "compressed input limit"):
+                Bundle.load(archive_path, verify=False)
+
+    def test_rejects_oversized_manifest_before_json_parse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "manifest.json").write_bytes(
+                b"x" * (MAX_MANIFEST_BYTES + 1)
+            )
+            with self.assertRaisesRegex(CodimaError, "manifest is unexpectedly large"):
+                Bundle.load(root, verify=False)
+
+    def test_standard_openiboot_is_pinned_even_without_manifest_checksums(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "openiboot_appletv2g_0.3.bin").write_bytes(
+                b"untrusted loader"
+            )
+            with self.assertRaisesRegex(CodimaError, "not the verified upstream"):
+                _ = Bundle(root, {}).bootloader
 
 
-def test_rejects_too_many_entries(tmp_path: Path) -> None:
-    entries = [
-        (f"entry-{index}", b"", None)
-        for index in range(MAX_ARCHIVE_ENTRIES + 1)
-    ]
-    try:
-        run_safe_extract(tmp_path, make_tar(entries))
-    except CodimaError as exc:
-        assert "too many archive entries" in str(exc)
-    else:
-        raise AssertionError("archive entry-count limit was not enforced")
-
-
-def test_rejects_tar_special_file_types(tmp_path: Path) -> None:
-    archive_bytes = make_tar([("fifo", b"", tarfile.FIFOTYPE)])
-    try:
-        run_safe_extract(tmp_path, archive_bytes)
-    except CodimaError as exc:
-        assert "special file" in str(exc)
-    else:
-        raise AssertionError("TAR FIFO entry was accepted")
-
-
-def test_rejects_sparse_oversized_archive_before_opening(tmp_path: Path) -> None:
-    archive_path = tmp_path / "oversized.tar"
-    with archive_path.open("wb") as output:
-        output.truncate(MAX_ARCHIVE_INPUT_BYTES + 1)
-
-    try:
-        Bundle.load(archive_path, verify=False)
-    except CodimaError as exc:
-        assert "compressed input limit" in str(exc)
-    else:
-        raise AssertionError("oversized compressed archive was accepted")
-
-
-def test_rejects_oversized_manifest_before_json_parse(tmp_path: Path) -> None:
-    (tmp_path / "manifest.json").write_bytes(
-        b"x" * (MAX_MANIFEST_BYTES + 1)
-    )
-    try:
-        Bundle.load(tmp_path, verify=False)
-    except CodimaError as exc:
-        assert "manifest is unexpectedly large" in str(exc)
-    else:
-        raise AssertionError("oversized manifest was accepted")
-
-
-def test_standard_openiboot_is_pinned_even_without_manifest_checksums(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "openiboot_appletv2g_0.3.bin").write_bytes(b"untrusted loader")
-    try:
-        Bundle(tmp_path, {}).bootloader
-    except CodimaError as exc:
-        assert "not the verified upstream" in str(exc)
-    else:
-        raise AssertionError("unverified standard openiBoot image was accepted")
+if __name__ == "__main__":
+    unittest.main()
