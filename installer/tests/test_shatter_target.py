@@ -53,16 +53,17 @@ class ShatterTargetValidationTests(TestCase):
         with self.assertRaises(CodimaError):
             shatter._ecid_match("CPID:8930 SRTG:[iBoot-574.4]")
 
+    @mock.patch.object(shatter, "log")
     @mock.patch.object(shatter.dfu, "release")
     @mock.patch.object(shatter.dfu, "acquire_dfu")
     def test_rejects_other_exploit_marker_before_any_exploit_transfer(
-        self, acquire_dfu, release
+        self, acquire_dfu, release, _log
     ):
         device = FakeDfuDevice(VALID_SERIAL + " PWND:[limera1n]")
         acquire_dfu.return_value = device
 
         with self.assertRaises(CodimaError):
-            shatter.exploit(log=lambda _message: None)
+            shatter.exploit()
 
         acquire_dfu.assert_called_once_with(timeout=5.0)
         release.assert_called_once_with(device)
