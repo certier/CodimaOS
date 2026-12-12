@@ -19,6 +19,7 @@ from .util import CodimaError, log, package_data
 SHELLCODE_ADDRESS = 0x8402F198
 SUPPORTED_CPID = "CPID:8930"
 REQUIRED_SRTG = "SRTG:[iBoot-574.4]"
+PWNED_MARKER = "PWND:[SHAtter]"
 
 
 def _shellcode_path() -> Path:
@@ -73,8 +74,18 @@ def _acquire(serial_match: str | None = None, timeout: float = 8.0):
         time.sleep(0.05)
 
 
+def _run_on_dfu(action):
+    """Run one DFU operation and always release its PyUSB handle."""
+    dev = _acquire()
+    try:
+        return action(dev)
+    finally:
+        dfu.release(dev)
+
+
 def is_pwned(serial: str) -> bool:
-    return "PWND:[" in serial
+    """Return true only for the SHAtter marker used by this exact payload."""
+    return PWNED_MARKER in serial
 
 
 def check_device(serial: str) -> None:
@@ -90,64 +101,58 @@ def check_device(serial: str) -> None:
         )
 
 
-def exploit() -> bool:
-    """Run SHAtter, returning True if the device starts pwned.
+def exploit(timeout: float = 5.0) -> bool:
+    """Run SHAtter, returning True when it newly pwns the device.
 
-    Returns False when the device was already pwned before the call.
+    Returns False only when the exact supported device is already SHAtter-pwned.
+    A marker from another exploit is never accepted as a SHAtter result.
     """
-    dev = dfu.acquire_dfu()
-    serial = dfu.serial_of(dev)
-    log(f"found {serial}")
+    dev = dfu.acquire_dfu(timeout=timeout)
+    try:
+        serial = dfu.serial_of(dev)
+        log(f"found {serial}")
 
-    if is_pwned(serial):
-        log("device is already in pwned DFU mode")
+        # Validate the hardware before honoring any PWND marker. Other DFU
+        # exploits (for example limera1n/checkm8) must not authorize an
+        # AppleTV2,1-specific openiBoot image upload.
+        check_device(serial)
+        if is_pwned(serial):
+            log("device is already in SHAtter-pwned DFU mode")
+            return False
+
+        log("running SHAtter (this takes a few seconds)")
+        dfu.reset_counters(dev)
+        dfu.get_data(dev, 0x40)
+        dfu.usb_reset(dev)
+    finally:
         dfu.release(dev)
-        return False
 
-    check_device(serial)
-    log("running SHAtter (this takes a few seconds)")
-
-    dfu.reset_counters(dev)
-    dfu.get_data(dev, 0x40)
-    dfu.usb_reset(dev)
-    dfu.release(dev)
-
-    dev = _acquire()
-    dfu.request_image_validation(dev)
-    dfu.release(dev)
-
-    dev = _acquire()
-    dfu.get_data(dev, 0x2C000)
-    dfu.release(dev)
+    _run_on_dfu(dfu.request_image_validation)
+    _run_on_dfu(lambda device: dfu.get_data(device, 0x2C000))
 
     time.sleep(0.5)
 
-    dev = _acquire()
-    dfu.reset_counters(dev)
-    dfu.get_data(dev, 0x140)
-    dfu.usb_reset(dev)
-    dfu.release(dev)
+    def prime_second_stage(device):
+        dfu.reset_counters(device)
+        dfu.get_data(device, 0x140)
+        dfu.usb_reset(device)
 
-    dev = _acquire()
-    dfu.request_image_validation(dev)
-    dfu.release(dev)
+    _run_on_dfu(prime_second_stage)
+    _run_on_dfu(dfu.request_image_validation)
 
-    dev = _acquire()
-    dfu.send_data(dev, generate_payload())
-    dfu.get_data(dev, 0x2C000)
-    dfu.release(dev)
+    def send_payload(device):
+        dfu.send_data(device, generate_payload())
+        dfu.get_data(device, 0x2C000)
 
+    _run_on_dfu(send_payload)
     time.sleep(0.5)
 
-    dev = _acquire()
-    serial = dfu.serial_of(dev)
-    dfu.release(dev)
-
-    if "PWND:[SHAtter]" not in serial:
+    serial = _run_on_dfu(dfu.serial_of)
+    if not is_pwned(serial):
         raise CodimaError(
             "SHAtter did not take. Re-enter DFU mode and retry; if it keeps "
             "failing, use a different USB port/cable."
         )
 
-    log("device is now in pwned DFU mode")
+    log(f"device is now in SHAtter-pwned DFU mode ({serial})")
     return True
