@@ -134,16 +134,46 @@ def check_device(serial: str) -> None:
         )
 
 
+def acquire_target(timeout: float = 60.0):
+    """Find the AppleTV2,1 DFU device among all attached Apple DFU devices."""
+    deadline = time.time() + timeout
+    while True:
+        devices = usb.core.find(
+            find_all=True,
+            idVendor=dfu.APPLE_VID,
+            idProduct=dfu.DFU_PID,
+        )
+        for dev in devices or ():
+            serial = dfu.serial_of(dev)
+            try:
+                check_device(serial)
+                _ecid_match(serial)
+            except CodimaError:
+                dfu.release(dev)
+                continue
+            try:
+                dev.set_configuration()
+            except usb.core.USBError:
+                pass
+            return dev, serial
+        if time.time() >= deadline:
+            raise CodimaError(
+                "No supported AppleTV2,1 DFU device was found. "
+                "Expected CPID:8930, BDID:10 and SRTG:[iBoot-574.4]. "
+                "Other Apple devices may be connected, but they will not be selected."
+            )
+        time.sleep(0.05)
+
+
 def exploit(timeout: float = 5.0) -> bool:
     """Run SHAtter, returning True when it newly pwns the device.
 
     Returns False only when the exact supported device is already SHAtter-pwned.
     A marker from another exploit is never accepted as a SHAtter result.
     """
-    dev = dfu.acquire_dfu(timeout=timeout)
+    dev, serial = acquire_target(timeout=timeout)
     try:
-        serial = dfu.serial_of(dev)
-        log(f"found {serial}")
+        log(f"found supported AppleTV2,1 target: {serial}")
 
         # Validate the hardware before honoring any PWND marker. Other DFU
         # exploits (for example limera1n/checkm8) must not authorize an
