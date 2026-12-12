@@ -15,10 +15,21 @@ import sys
 import tarfile
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import __version__, dfu, oibc, shatter
 from .util import CodimaError, human_size, log, platform_hint, sha256_file
+
+
+MAX_ARCHIVE_INPUT_BYTES = 256 * 1024 * 1024
+MAX_TOTAL_EXTRACTED_BYTES = 512 * 1024 * 1024
+MAX_SINGLE_FILE_BYTES = 256 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 4096
+MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+OFFICIAL_OPENIBOOT_SIZE = 276_744
+OFFICIAL_OPENIBOOT_SHA256 = (
+    "3e6ddad1ab7b994eca74348c5e1194ab8b25806c22272b32fa16912ee1df1745"
+)
 
 
 def _scan() -> None:
@@ -78,13 +89,40 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
-    for member in archive.getmembers():
-        name = member.name
-        if name.startswith("/") or ".." in Path(name).parts:
+    members = archive.getmembers()
+    if len(members) > MAX_ARCHIVE_ENTRIES:
+        raise CodimaError(
+            f"bundle contains too many archive entries (limit {MAX_ARCHIVE_ENTRIES})"
+        )
+
+    seen_paths: set[str] = set()
+    total_size = 0
+    safe_members = []
+    for member in members:
+        name = member.name.replace("\\", "/")
+        path = PurePosixPath(name)
+        if name.startswith("/") or ".." in path.parts:
             raise CodimaError(f"unsafe path in bundle: {name}")
         if member.issym() or member.islnk():
             raise CodimaError(f"links are not allowed in bundle: {name}")
-    archive.extractall(dest)
+        if not (member.isdir() or member.isfile()):
+            raise CodimaError(f"unsupported special file in bundle: {name}")
+
+        clean_name = "/".join(part for part in path.parts if part not in ("", ".", "/"))
+        if not clean_name:
+            continue
+        if clean_name in seen_paths:
+            raise CodimaError(f"duplicate path in bundle: {clean_name}")
+        seen_paths.add(clean_name)
+
+        if member.size < 0 or member.size > MAX_SINGLE_FILE_BYTES:
+            raise CodimaError(f"bundle entry exceeds the per-file size limit: {clean_name}")
+        if total_size > MAX_TOTAL_EXTRACTED_BYTES - member.size:
+            raise CodimaError("bundle exceeds the total extracted-size limit (512 MiB)")
+        total_size += member.size
+        safe_members.append(member)
+
+    archive.extractall(dest, members=safe_members)
 
 
 class Bundle:
@@ -98,7 +136,11 @@ class Bundle:
         if path.is_dir():
             root = path
             tmp = None
-        elif path.is_file() and tarfile.is_tarfile(path):
+        elif path.is_file():
+            if path.stat().st_size > MAX_ARCHIVE_INPUT_BYTES:
+                raise CodimaError("bundle archive exceeds the compressed input limit (256 MiB)")
+            if not tarfile.is_tarfile(path):
+                raise CodimaError(f"bundle not found or not a supported TAR archive: {path}")
             tmp = Path(tempfile.mkdtemp(prefix="codima-bundle-"))
             with tarfile.open(path, "r:*") as archive:
                 _safe_extract(archive, tmp)
@@ -107,10 +149,12 @@ class Bundle:
             raise CodimaError(f"bundle not found: {path}")
 
         manifest_path = root / "manifest.json"
-        if not manifest_path.exists():
+        if not manifest_path.is_file():
             raise CodimaError(
                 f"{path} is not a CodimaOS bundle (no manifest.json)"
             )
+        if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+            raise CodimaError("bundle manifest is unexpectedly large (> 2 MiB)")
         manifest = json.loads(manifest_path.read_text())
 
         if verify:
@@ -171,6 +215,16 @@ class Bundle:
         if loader is None:
             raise CodimaError(
                 "bundle has no openiBoot image; run scripts/fetch-openiboot.sh"
+            )
+        actual_sha = sha256_file(loader)
+        if (
+            loader.stat().st_size != OFFICIAL_OPENIBOOT_SIZE
+            or actual_sha.lower() != OFFICIAL_OPENIBOOT_SHA256
+        ):
+            raise CodimaError(
+                "The Apple TV 2 openiBoot image is not the verified upstream aTV2G 0.3 binary. "
+                f"Expected {OFFICIAL_OPENIBOOT_SIZE} bytes / SHA-256 {OFFICIAL_OPENIBOOT_SHA256}, "
+                f"got {loader.stat().st_size} bytes / {actual_sha}. Re-download the original CodimaOS bundle."
             )
         return loader
 
