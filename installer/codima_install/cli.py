@@ -374,7 +374,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--external-initrd", action="store_true",
                          help="send the initramfs separately (experimental)")
     install.add_argument("--display-bootloader", action="store_true",
-                         help="send the experimental display bootloader")
+                         help="send the experimental RGBOUT display bootloader")
     install.set_defaults(func=cmd_install)
 
     unpack = sub.add_parser("unpack", help="extract and verify a bundle")
@@ -394,6 +394,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[codima] error: {exc}", file=sys.stderr)
         print(f"[codima] hint: {platform_hint()}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("\\n[codima] interrupted", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
