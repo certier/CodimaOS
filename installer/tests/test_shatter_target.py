@@ -19,8 +19,12 @@ class ShatterTargetValidationTests(TestCase):
         self.assertTrue(shatter.is_pwned(VALID_SERIAL + " PWND:[SHAtter]"))
         self.assertFalse(shatter.is_pwned(VALID_SERIAL + " PWND:[limera1n]"))
         self.assertFalse(shatter.is_pwned(VALID_SERIAL + " PWND:[checkm8]"))
-        self.assertTrue(shatter.has_foreign_pwned_marker(VALID_SERIAL + " PWND:[limera1n]"))
-        self.assertFalse(shatter.has_foreign_pwned_marker(VALID_SERIAL + " PWND:[SHAtter]"))
+        self.assertTrue(
+            shatter.has_foreign_pwned_marker(VALID_SERIAL + " PWND:[limera1n]")
+        )
+        self.assertFalse(
+            shatter.has_foreign_pwned_marker(VALID_SERIAL + " PWND:[SHAtter]")
+        )
 
     def test_rejects_other_chip_even_when_pwned(self):
         with self.assertRaises(CodimaError):
@@ -74,7 +78,9 @@ class ShatterTargetValidationTests(TestCase):
         device = FakeDfuDevice(VALID_SERIAL)
         acquire.return_value = device
 
-        result = shatter._run_on_dfu(lambda current: current.serial_number, "ECID:00001234")
+        result = shatter._run_on_dfu(
+            lambda current: current.serial_number, "ECID:00001234"
+        )
 
         self.assertEqual(result, VALID_SERIAL)
         acquire.assert_called_once_with(serial_match="ECID:00001234")
