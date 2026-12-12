@@ -89,11 +89,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
-    members = archive.getmembers()
-    if len(members) > MAX_ARCHIVE_ENTRIES:
-        raise CodimaError(
-            f"bundle contains too many archive entries (limit {MAX_ARCHIVE_ENTRIES})"
-        )
+    members = []
+    for member in archive:
+        members.append(member)
+        if len(members) > MAX_ARCHIVE_ENTRIES:
+            raise CodimaError(
+                f"bundle contains too many archive entries (limit {MAX_ARCHIVE_ENTRIES})"
+            )
 
     seen_paths: set[str] = set()
     total_size = 0
@@ -156,9 +158,16 @@ class Bundle:
         if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
             raise CodimaError("bundle manifest is unexpectedly large (> 2 MiB)")
         manifest = json.loads(manifest_path.read_text())
+        if not isinstance(manifest, dict):
+            raise CodimaError("bundle manifest must be a JSON object")
+        files = manifest.get("files", {})
+        if not isinstance(files, dict):
+            raise CodimaError("bundle manifest 'files' must be a JSON object")
+        if len(files) > MAX_ARCHIVE_ENTRIES:
+            raise CodimaError("bundle manifest contains too many file checksums")
 
         if verify:
-            for name, expected in manifest.get("files", {}).items():
+            for name, expected in files.items():
                 candidate = root / name
                 if not candidate.exists():
                     raise CodimaError(f"bundle is missing {name}")
