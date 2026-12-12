@@ -30,6 +30,20 @@ class ShatterTargetValidationTests(TestCase):
                 "CPID:8930 SRTG:[iBoot-574.5] PWND:[SHAtter]"
             )
 
+    def test_ecid_match_is_stable_and_case_insensitive(self):
+        self.assertEqual(
+            shatter._ecid_match(VALID_SERIAL),
+            "ECID:00001234",
+        )
+        self.assertEqual(
+            shatter._ecid_match("CPID:8930 ecid:ABCDEF SRTG:[iBoot-574.4]"),
+            "ECID:ABCDEF",
+        )
+
+    def test_missing_ecid_prevents_unbound_reenumeration(self):
+        with self.assertRaises(CodimaError):
+            shatter._ecid_match("CPID:8930 SRTG:[iBoot-574.4]")
+
     @mock.patch.object(shatter.dfu, "release")
     @mock.patch.object(shatter.dfu, "acquire_dfu")
     def test_rejects_other_exploit_marker_before_any_exploit_transfer(
