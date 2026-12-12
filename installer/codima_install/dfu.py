@@ -122,7 +122,33 @@ def upload_bootloader(dev, image: Path) -> None:
     data = Path(image).read_bytes()
     log(f"uploading openiBoot ({len(data)} bytes)")
     send_data(dev, data)
-    dev.ctrl_transfer(0x21, 1, 0, 0, b"", 1000)
-    dev.ctrl_transfer(0x21, 8, 0, 0, b"", 1000)
-    dev.ctrl_transfer(0x21, 4, 0, 0, b"", 1000)
-    log("openiBoot uploaded, waiting for the console interface")
+    finalize_result = dev.ctrl_transfer(0x21, 1, 0, 0, b"", 100)
+    if finalize_result != 0:
+        raise CodimaError(
+            "openiBoot DFU download finalization returned an unexpected "
+            f"length: {finalize_result}"
+        )
+
+    boot_result = dev.ctrl_transfer(0x21, 8, 0, 0, b"", 100)
+    if boot_result != 0:
+        raise CodimaError(
+            "Apple A4 boot request returned an unexpected "
+            f"length: {boot_result}"
+        )
+
+    # The Apple A4 boot request above can cause DFU to disconnect immediately.
+    # primepwn treats this final DFU_ABORT as best-effort for that reason.
+    try:
+        abort_result = dev.ctrl_transfer(0x21, 4, 0, 0, b"", 100)
+        if abort_result != 0:
+            log(
+                "DFU abort returned an unexpected length after the boot "
+                f"request ({abort_result}); ignoring cleanup failure"
+            )
+    except usb.core.USBError as exc:
+        log(f"DFU abort failed after boot handoff (ignored): {exc}")
+
+    log(
+        "Apple A4 boot request accepted; waiting for openiBoot console "
+        "(0525:1280)"
+    )

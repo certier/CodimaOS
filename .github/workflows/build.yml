@@ -49,6 +49,7 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install --quiet pyusb ruff
           .venv/bin/ruff check installer
+          PYTHONPATH=installer .venv/bin/python -m unittest discover -s installer/tests -v
           make installer-check PYTHON="$PWD/.venv/bin/python"
 
       - name: Upload artifacts

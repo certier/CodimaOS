@@ -10,15 +10,48 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tarfile
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from . import __version__, dfu, oibc, shatter
+from . import dfu, oibc, shatter, __version__
 from .util import CodimaError, human_size, log, platform_hint, sha256_file
+
+
+MAX_ARCHIVE_INPUT_BYTES = 256 * 1024 * 1024
+MAX_TOTAL_EXTRACTED_BYTES = 512 * 1024 * 1024
+MAX_SINGLE_FILE_BYTES = 256 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 4096
+MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+OFFICIAL_OPENIBOOT_SIZE = 276_744
+OFFICIAL_OPENIBOOT_SHA256 = (
+    "3e6ddad1ab7b994eca74348c5e1194ab8b25806c22272b32fa16912ee1df1745"
+)
+
+
+def _safe_child(root: Path, name: str) -> Path:
+    if not isinstance(name, str):
+        raise CodimaError("bundle paths must be strings")
+    normalized = name.replace("\\", "/")
+    relative = PurePosixPath(normalized)
+    clean_name = relative.as_posix()
+    if (
+        not clean_name
+        or clean_name in (".", "..")
+        or relative.is_absolute()
+        or ".." in relative.parts
+        or clean_name != name
+    ):
+        raise CodimaError(f"unsafe or non-canonical bundle path: {name}")
+    base = root.resolve()
+    candidate = (base / Path(*relative.parts)).resolve()
+    if candidate != base and base not in candidate.parents:
+        raise CodimaError(f"bundle path escapes its directory: {name}")
+    return candidate
 
 
 def _scan() -> None:
@@ -78,13 +111,42 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
-    for member in archive.getmembers():
-        name = member.name
-        if name.startswith("/") or ".." in Path(name).parts:
+    members = []
+    for member in archive:
+        members.append(member)
+        if len(members) > MAX_ARCHIVE_ENTRIES:
+            raise CodimaError(
+                f"bundle contains too many archive entries (limit {MAX_ARCHIVE_ENTRIES})"
+            )
+
+    seen_paths: set[str] = set()
+    total_size = 0
+    safe_members = []
+    for member in members:
+        name = member.name.replace("\\", "/")
+        path = PurePosixPath(name)
+        if name.startswith("/") or ".." in path.parts:
             raise CodimaError(f"unsafe path in bundle: {name}")
         if member.issym() or member.islnk():
             raise CodimaError(f"links are not allowed in bundle: {name}")
-    archive.extractall(dest)
+        if not (member.isdir() or member.isfile()):
+            raise CodimaError(f"unsupported special file in bundle: {name}")
+
+        clean_name = "/".join(part for part in path.parts if part not in ("", ".", "/"))
+        if not clean_name:
+            continue
+        if clean_name in seen_paths:
+            raise CodimaError(f"duplicate path in bundle: {clean_name}")
+        seen_paths.add(clean_name)
+
+        if member.size < 0 or member.size > MAX_SINGLE_FILE_BYTES:
+            raise CodimaError(f"bundle entry exceeds the per-file size limit: {clean_name}")
+        if total_size > MAX_TOTAL_EXTRACTED_BYTES - member.size:
+            raise CodimaError("bundle exceeds the total extracted-size limit (512 MiB)")
+        total_size += member.size
+        safe_members.append(member)
+
+    archive.extractall(dest, members=safe_members)
 
 
 class Bundle:
@@ -95,47 +157,111 @@ class Bundle:
     @classmethod
     def load(cls, path: Path, verify: bool = True) -> Bundle:
         path = path.expanduser()
-        if path.is_dir():
-            root = path
-            tmp = None
-        elif path.is_file() and tarfile.is_tarfile(path):
-            tmp = Path(tempfile.mkdtemp(prefix="codima-bundle-"))
-            with tarfile.open(path, "r:*") as archive:
-                _safe_extract(archive, tmp)
-            root = tmp
-        else:
-            raise CodimaError(f"bundle not found: {path}")
-
-        manifest_path = root / "manifest.json"
-        if not manifest_path.exists():
-            raise CodimaError(
-                f"{path} is not a CodimaOS bundle (no manifest.json)"
-            )
-        manifest = json.loads(manifest_path.read_text())
-
-        if verify:
-            for name, expected in manifest.get("files", {}).items():
-                candidate = root / name
-                if not candidate.exists():
-                    raise CodimaError(f"bundle is missing {name}")
-                actual = sha256_file(candidate)
-                if actual != expected:
+        tmp: Path | None = None
+        try:
+            if path.is_dir():
+                root = path
+            elif path.is_file():
+                if path.stat().st_size > MAX_ARCHIVE_INPUT_BYTES:
                     raise CodimaError(
-                        f"checksum mismatch for {name}: {actual} != {expected}"
+                        "bundle archive exceeds the compressed input limit (256 MiB)"
                     )
-            log(f"verified bundle {manifest.get('name')} {manifest.get('version')}")
+                if not tarfile.is_tarfile(path):
+                    raise CodimaError(
+                        f"bundle not found or not a supported TAR archive: {path}"
+                    )
+                tmp = Path(tempfile.mkdtemp(prefix="codima-bundle-"))
+                with tarfile.open(path, "r:*") as archive:
+                    _safe_extract(archive, tmp)
+                root = tmp
+            else:
+                raise CodimaError(f"bundle not found: {path}")
 
-        bundle = cls(root, manifest)
-        if tmp is not None:
-            bundle._tmp = tmp
-        return bundle
+            manifest_path = root / "manifest.json"
+            if not manifest_path.is_file():
+                raise CodimaError(
+                    f"{path} is not a CodimaOS bundle (no manifest.json)"
+                )
+            if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+                raise CodimaError("bundle manifest is unexpectedly large (> 2 MiB)")
+            try:
+                manifest = json.loads(manifest_path.read_text())
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise CodimaError(
+                    f"bundle manifest is not valid UTF-8 JSON: {exc}"
+                ) from exc
+            if not isinstance(manifest, dict):
+                raise CodimaError("bundle manifest must be a JSON object")
+            if (
+                manifest.get("device") != "AppleTV2,1"
+                or manifest.get("board") != "k66ap"
+                or manifest.get("soc") != "S5L8930"
+            ):
+                raise CodimaError(
+                    "unsupported bundle target; expected AppleTV2,1 / k66ap / S5L8930"
+                )
+            if manifest.get("initramfs", "embedded") not in ("embedded", "separate"):
+                raise CodimaError("unsupported initramfs mode in bundle manifest")
+            for key, default in (
+                ("kernel", "zImage"),
+                ("dtb", "s5l8930-apple-k66.dtb"),
+                ("bootloader", "openiboot_appletv2g_0.3.bin"),
+                ("bootloader_display", "openiboot_appletv2g_0.3_display.bin"),
+            ):
+                value = manifest.get(key, default)
+                if not isinstance(value, str) or not value:
+                    raise CodimaError(
+                        f"bundle manifest '{key}' must be a non-empty path"
+                    )
+                _safe_child(root, value)
+            files = manifest.get("files", {})
+            if not isinstance(files, dict):
+                raise CodimaError("bundle manifest 'files' must be a JSON object")
+            if len(files) > MAX_ARCHIVE_ENTRIES:
+                raise CodimaError(
+                    "bundle manifest contains too many file checksums"
+                )
+
+            if verify:
+                if not files:
+                    raise CodimaError(
+                        "bundle manifest has no SHA-256 file checksum list"
+                    )
+                for name, expected in files.items():
+                    candidate = _safe_child(root, name)
+                    if not candidate.is_file():
+                        raise CodimaError(f"bundle is missing {name}")
+                    if not isinstance(expected, str) or not re.fullmatch(
+                        r"[0-9a-fA-F]{64}", expected
+                    ):
+                        raise CodimaError(
+                            f"invalid SHA-256 value in bundle manifest for {name}"
+                        )
+                    actual = sha256_file(candidate)
+                    if actual.lower() != expected.lower():
+                        raise CodimaError(
+                            f"checksum mismatch for {name}: {actual} != {expected}"
+                        )
+                log(
+                    f"verified bundle {manifest.get('name')} "
+                    f"{manifest.get('version')}"
+                )
+
+            bundle = cls(root, manifest)
+            if tmp is not None:
+                bundle._tmp = tmp
+            return bundle
+        except BaseException:
+            if tmp is not None:
+                shutil.rmtree(tmp, ignore_errors=True)
+            raise
 
     def _pick(self, *names: str) -> Path | None:
         for name in names:
             if not name:
                 continue
-            candidate = self.root / name
-            if candidate.exists() and candidate.stat().st_size > 0:
+            candidate = _safe_child(self.root, name)
+            if candidate.is_file() and candidate.stat().st_size > 0:
                 return candidate
         return None
 
@@ -171,6 +297,16 @@ class Bundle:
         if loader is None:
             raise CodimaError(
                 "bundle has no openiBoot image; run scripts/fetch-openiboot.sh"
+            )
+        actual_sha = sha256_file(loader)
+        if (
+            loader.stat().st_size != OFFICIAL_OPENIBOOT_SIZE
+            or actual_sha.lower() != OFFICIAL_OPENIBOOT_SHA256
+        ):
+            raise CodimaError(
+                "The Apple TV 2 openiBoot image is not the verified upstream aTV2G 0.3 binary. "
+                f"Expected {OFFICIAL_OPENIBOOT_SIZE} bytes / SHA-256 {OFFICIAL_OPENIBOOT_SHA256}, "
+                f"got {loader.stat().st_size} bytes / {actual_sha}. Re-download the original CodimaOS bundle."
             )
         return loader
 
@@ -215,21 +351,22 @@ def cmd_install(args: argparse.Namespace) -> int:
 
     if not args.no_exploit:
         log(f"waiting up to {args.wait:.0f}s for an Apple TV in DFU mode")
-        dfu.acquire_dfu(timeout=args.wait)
-        shatter.exploit()
+        shatter.exploit(timeout=args.wait)
     else:
         log("skipping SHAtter (--no-exploit)")
 
-    dev = dfu.acquire_dfu(timeout=args.wait)
-    serial = dfu.serial_of(dev)
-    if not shatter.is_pwned(serial):
-        raise CodimaError(
-            "DFU device is not pwned; run without --no-exploit so SHAtter "
-            "can prepare it."
-        )
-    log(f"openiBoot: {loader.name}")
-    dfu.upload_bootloader(dev, loader)
-    dfu.release(dev)
+    dev, serial = shatter.acquire_target(timeout=args.wait)
+    try:
+        shatter.check_device(serial)
+        if not shatter.is_pwned(serial):
+            raise CodimaError(
+                "DFU device is not SHAtter-pwned; run without --no-exploit "
+                "so SHAtter can prepare it."
+            )
+        log(f"openiBoot: {loader.name}")
+        dfu.upload_bootloader(dev, loader)
+    finally:
+        dfu.release(dev)
 
     time.sleep(1.0)
     dev = dfu.wait_for_openiboot(timeout=args.boot_timeout)
@@ -255,15 +392,17 @@ def cmd_push(args: argparse.Namespace) -> int:
         bundle.display_bootloader if args.display_bootloader
         else bundle.bootloader
     )
-    dev = dfu.acquire_dfu(timeout=args.wait)
-    serial = dfu.serial_of(dev)
-    if not shatter.is_pwned(serial):
-        raise CodimaError(
-            "DFU device is not pwned; run the `pwn` stage first."
-        )
-    log(f"openiBoot: {loader.name}")
-    dfu.upload_bootloader(dev, loader)
-    dfu.release(dev)
+    dev, serial = shatter.acquire_target(timeout=args.wait)
+    try:
+        shatter.check_device(serial)
+        if not shatter.is_pwned(serial):
+            raise CodimaError(
+                "DFU device is not SHAtter-pwned; run the `pwn` stage first."
+            )
+        log(f"openiBoot: {loader.name}")
+        dfu.upload_bootloader(dev, loader)
+    finally:
+        dfu.release(dev)
     return 0
 
 
@@ -296,16 +435,17 @@ def cmd_boot(args: argparse.Namespace) -> int:
 
 
 def cmd_dfu(args: argparse.Namespace) -> int:
-    log(f"waiting up to {args.wait:.0f}s for DFU")
-    dev = dfu.acquire_dfu(timeout=args.wait)
     if args.exploit:
+        log(f"waiting up to {args.wait:.0f}s for DFU")
+        shatter.exploit(timeout=args.wait)
+
+    dev, serial = shatter.acquire_target(timeout=args.wait)
+    try:
+        shatter.check_device(serial)
+        log(f"serial: {serial}")
+        log(f"pwned: {'yes' if shatter.is_pwned(serial) else 'no'}")
+    finally:
         dfu.release(dev)
-        shatter.exploit()
-        dev = dfu.acquire_dfu(timeout=args.wait)
-    serial = dfu.serial_of(dev)
-    log(f"serial: {serial}")
-    log(f"pwned: {'yes' if shatter.is_pwned(serial) else 'no'}")
-    dfu.release(dev)
     return 0
 
 
