@@ -395,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[codima] hint: {platform_hint()}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("\\n[codima] interrupted", file=sys.stderr)
+        print("\n[codima] interrupted", file=sys.stderr)
         return 130
 
 
