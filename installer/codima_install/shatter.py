@@ -101,6 +101,11 @@ def is_pwned(serial: str) -> bool:
     return PWNED_MARKER in serial
 
 
+def has_foreign_pwned_marker(serial: str) -> bool:
+    """Detect a pwned state created by an exploit other than this SHAtter path."""
+    return "PWND:[" in serial and not is_pwned(serial)
+
+
 def check_device(serial: str) -> None:
     if not re.search(r"(?:^|\s)CPID:8930(?:\s|$)", serial):
         raise CodimaError(
@@ -138,6 +143,11 @@ def exploit(timeout: float = 5.0) -> bool:
         if is_pwned(serial):
             log("device is already in SHAtter-pwned DFU mode")
             return False
+        if has_foreign_pwned_marker(serial):
+            raise CodimaError(
+                "The Apple TV is already pwned by a different exploit. "
+                "Re-enter SecureROM DFU mode before running CodimaOS SHAtter."
+            )
 
         log("running SHAtter (this takes a few seconds)")
         dfu.reset_counters(dev)
