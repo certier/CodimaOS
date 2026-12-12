@@ -106,23 +106,27 @@ def has_foreign_pwned_marker(serial: str) -> bool:
     return "PWND:[" in serial and not is_pwned(serial)
 
 
+def _has_serial_field(serial: str, field: str) -> bool:
+    pattern = rf"(?:^|\\s){re.escape(field)}(?:\\s|$)"
+    return re.search(pattern, serial) is not None
+
+
 def check_device(serial: str) -> None:
-    if not re.search(r"(?:^|\s)CPID:8930(?:\s|$)", serial):
+    if not _has_serial_field(serial, SUPPORTED_CPID):
         raise CodimaError(
             "CodimaOS requires the S5L8930 Apple A4. "
             f"Device serial: {serial}"
         )
-    if not re.search(r"(?:^|\s)BDID:10(?:\s|$)", serial):
+    if not _has_serial_field(serial, SUPPORTED_BDID):
         raise CodimaError(
             "This is not an AppleTV2,1 board (expected BDID 0x10). "
             f"Device serial: {serial}"
         )
-    if not re.search(r"(?:^|\s)SRTG:\[iBoot-574\.4\](?:\s|$)", serial):
+    if not _has_serial_field(serial, REQUIRED_SRTG):
         raise CodimaError(
             "Device is not in SecureROM DFU mode (expected "
             f"{REQUIRED_SRTG}). Serial: {serial}"
         )
-
 
 def exploit(timeout: float = 5.0) -> bool:
     """Run SHAtter, returning True when it newly pwns the device.
