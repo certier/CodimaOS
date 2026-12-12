@@ -356,9 +356,8 @@ def cmd_install(args: argparse.Namespace) -> int:
     else:
         log("skipping SHAtter (--no-exploit)")
 
-    dev = dfu.acquire_dfu(timeout=args.wait)
+    dev, serial = shatter.acquire_target(timeout=args.wait)
     try:
-        serial = dfu.serial_of(dev)
         shatter.check_device(serial)
         if not shatter.is_pwned(serial):
             raise CodimaError(
@@ -394,9 +393,8 @@ def cmd_push(args: argparse.Namespace) -> int:
         bundle.display_bootloader if args.display_bootloader
         else bundle.bootloader
     )
-    dev = dfu.acquire_dfu(timeout=args.wait)
+    dev, serial = shatter.acquire_target(timeout=args.wait)
     try:
-        serial = dfu.serial_of(dev)
         shatter.check_device(serial)
         if not shatter.is_pwned(serial):
             raise CodimaError(
@@ -442,9 +440,8 @@ def cmd_dfu(args: argparse.Namespace) -> int:
         log(f"waiting up to {args.wait:.0f}s for DFU")
         shatter.exploit(timeout=args.wait)
 
-    dev = dfu.acquire_dfu(timeout=args.wait)
+    dev, serial = shatter.acquire_target(timeout=args.wait)
     try:
-        serial = dfu.serial_of(dev)
         shatter.check_device(serial)
         log(f"serial: {serial}")
         log(f"pwned: {'yes' if shatter.is_pwned(serial) else 'no'}")
