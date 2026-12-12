@@ -19,6 +19,7 @@ from .util import CodimaError, log, package_data
 
 SHELLCODE_ADDRESS = 0x8402F198
 SUPPORTED_CPID = "CPID:8930"
+SUPPORTED_BDID = "BDID:10"
 REQUIRED_SRTG = "SRTG:[iBoot-574.4]"
 PWNED_MARKER = "PWND:[SHAtter]"
 
@@ -101,12 +102,17 @@ def is_pwned(serial: str) -> bool:
 
 
 def check_device(serial: str) -> None:
-    if SUPPORTED_CPID not in serial:
+    if not re.search(r"(?:^|\\s)CPID:8930(?:\\s|$)", serial):
         raise CodimaError(
-            "This exploit only supports the S5L8930 (Apple A4). "
+            "CodimaOS requires the S5L8930 Apple A4. "
             f"Device serial: {serial}"
         )
-    if REQUIRED_SRTG not in serial:
+    if not re.search(r"(?:^|\\s)BDID:10(?:\\s|$)", serial):
+        raise CodimaError(
+            "This is not an AppleTV2,1 board (expected BDID 0x10). "
+            f"Device serial: {serial}"
+        )
+    if not re.search(r"(?:^|\\s)SRTG:\\[iBoot-574\\.4\\](?:\\s|$)", serial):
         raise CodimaError(
             "Device is not in SecureROM DFU mode (expected "
             f"{REQUIRED_SRTG}). Serial: {serial}"
