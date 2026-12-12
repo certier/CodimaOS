@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 from __future__ import annotations
 
+import re
 import struct
 import time
 from pathlib import Path
@@ -74,9 +75,20 @@ def _acquire(serial_match: str | None = None, timeout: float = 8.0):
         time.sleep(0.05)
 
 
-def _run_on_dfu(action):
-    """Run one DFU operation and always release its PyUSB handle."""
-    dev = _acquire()
+def _ecid_match(serial: str) -> str:
+    """Return the stable ECID token used to reacquire this exact Apple device."""
+    match = re.search(r"\bECID:([0-9a-fA-F]+)\b", serial, re.IGNORECASE)
+    if match is None:
+        raise CodimaError(
+            "The Apple DFU serial descriptor did not expose an ECID; "
+            "refusing to continue across USB re-enumeration without a stable device identity."
+        )
+    return f"ECID:{match.group(1)}"
+
+
+def _run_on_dfu(action, serial_match: str):
+    """Run one DFU operation on the same Apple device and release its USB handle."""
+    dev = _acquire(serial_match=serial_match)
     try:
         return action(dev)
     finally:
@@ -116,6 +128,7 @@ def exploit(timeout: float = 5.0) -> bool:
         # exploits (for example limera1n/checkm8) must not authorize an
         # AppleTV2,1-specific openiBoot image upload.
         check_device(serial)
+        serial_match = _ecid_match(serial)
         if is_pwned(serial):
             log("device is already in SHAtter-pwned DFU mode")
             return False
@@ -127,8 +140,8 @@ def exploit(timeout: float = 5.0) -> bool:
     finally:
         dfu.release(dev)
 
-    _run_on_dfu(dfu.request_image_validation)
-    _run_on_dfu(lambda device: dfu.get_data(device, 0x2C000))
+    _run_on_dfu(dfu.request_image_validation, serial_match)
+    _run_on_dfu(lambda device: dfu.get_data(device, 0x2C000), serial_match)
 
     time.sleep(0.5)
 
@@ -137,17 +150,17 @@ def exploit(timeout: float = 5.0) -> bool:
         dfu.get_data(device, 0x140)
         dfu.usb_reset(device)
 
-    _run_on_dfu(prime_second_stage)
+    _run_on_dfu(prime_second_stage, serial_match)
     _run_on_dfu(dfu.request_image_validation)
 
     def send_payload(device):
         dfu.send_data(device, generate_payload())
         dfu.get_data(device, 0x2C000)
 
-    _run_on_dfu(send_payload)
+    _run_on_dfu(send_payload, serial_match)
     time.sleep(0.5)
 
-    serial = _run_on_dfu(dfu.serial_of)
+    serial = _run_on_dfu(dfu.serial_of, serial_match)
     if not is_pwned(serial):
         raise CodimaError(
             "SHAtter did not take. Re-enter DFU mode and retry; if it keeps "
