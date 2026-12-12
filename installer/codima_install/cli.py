@@ -34,6 +34,8 @@ OFFICIAL_OPENIBOOT_SHA256 = (
 
 
 def _safe_child(root: Path, name: str) -> Path:
+    if not isinstance(name, str):
+        raise CodimaError("bundle paths must be strings")
     normalized = name.replace("\\", "/")
     relative = PurePosixPath(normalized)
     clean_name = relative.as_posix()
@@ -194,6 +196,16 @@ class Bundle:
             )
         if manifest.get("initramfs", "embedded") not in ("embedded", "separate"):
             raise CodimaError("unsupported initramfs mode in bundle manifest")
+        for key, default in (
+            ("kernel", "zImage"),
+            ("dtb", "s5l8930-apple-k66.dtb"),
+            ("bootloader", "openiboot_appletv2g_0.3.bin"),
+            ("bootloader_display", "openiboot_appletv2g_0.3_display.bin"),
+        ):
+            value = manifest.get(key, default)
+            if not isinstance(value, str) or not value:
+                raise CodimaError(f"bundle manifest '{key}' must be a non-empty path")
+            _safe_child(root, value)
         files = manifest.get("files", {})
         if not isinstance(files, dict):
             raise CodimaError("bundle manifest 'files' must be a JSON object")
