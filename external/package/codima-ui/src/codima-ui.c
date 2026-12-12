@@ -480,17 +480,33 @@ static void handle_key(unsigned int code, int value)
 	}
 }
 
+static void close_inputs(void)
+{
+	for (int i = 0; i < ninputs; i++) {
+		if (inputs[i].fd >= 0)
+			close(inputs[i].fd);
+		inputs[i].fd = -1;
+	}
+	ninputs = 0;
+}
+
 static int open_inputs(void)
 {
 	char path[64];
 	char name[64];
 
-	ninputs = 0;
+	close_inputs();
 	for (int i = 0; i < 32 && ninputs < MAX_INPUTS; i++) {
 		snprintf(path, sizeof(path), "/dev/input/event%d", i);
 		int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0)
 			continue;
+
+		/* select(2) cannot safely represent descriptors beyond FD_SETSIZE. */
+		if (fd >= FD_SETSIZE) {
+			close(fd);
+			continue;
+		}
 
 		name[0] = '\0';
 		if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) < 0)
@@ -504,19 +520,34 @@ static int open_inputs(void)
 	return ninputs;
 }
 
-static void handle_input(int fd)
+/* Return -1 if an input disappeared or became unusable so it can be rescanned. */
+static int handle_input(int fd)
 {
 	struct input_event ev;
 
-	while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
-		if (ev.type == EV_KEY)
-			handle_key(ev.code, ev.value);
+	for (;;) {
+		ssize_t n = read(fd, &ev, sizeof(ev));
+		if (n == (ssize_t)sizeof(ev)) {
+			if (ev.type == EV_KEY)
+				handle_key(ev.code, ev.value);
+			continue;
+		}
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return 0;
+		return -1;
 	}
 }
 
 static int open_framebuffer(void)
 {
-	fb_fd = open("/dev/fb0", O_RDWR);
+	size_t bytes_per_pixel;
+	size_t min_line_length;
+	size_t visible_size;
+	size_t canvas_pixels;
+
+	fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
 	if (fb_fd < 0)
 		return -1;
 
@@ -527,13 +558,68 @@ static int open_framebuffer(void)
 
 	update_size();
 	fb_bpp = (int)vinfo.bits_per_pixel;
-	fb_size = (size_t)finfo.line_length * vinfo.yres_virtual;
+
+	/* This renderer implements only the two pixel layouts it can encode. */
+	if (W <= 0 || H <= 0 ||
+	    (fb_bpp != 16 && fb_bpp != 32) ||
+	    vinfo.xres_virtual < vinfo.xres ||
+	    vinfo.yres_virtual < vinfo.yres) {
+		errno = EINVAL;
+		return -1;
+	}
+
+	bytes_per_pixel = (size_t)fb_bpp / 8;
+	if ((size_t)W > SIZE_MAX / bytes_per_pixel) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	min_line_length = (size_t)W * bytes_per_pixel;
+	if ((size_t)finfo.line_length < min_line_length ||
+	    finfo.smem_len == 0 ||
+	    (size_t)H > SIZE_MAX / (size_t)finfo.line_length) {
+		errno = EINVAL;
+		return -1;
+	}
+
+	visible_size = (size_t)finfo.line_length * (size_t)H;
+	fb_size = (size_t)finfo.smem_len;
+	if (fb_size < visible_size) {
+		errno = EINVAL;
+		return -1;
+	}
+
+	/* Refuse unsupported channel layouts instead of silently drawing wrong colors. */
+	if (fb_bpp == 32) {
+		if (vinfo.red.offset != 16 || vinfo.red.length != 8 ||
+		    vinfo.green.offset != 8 || vinfo.green.length != 8 ||
+		    vinfo.blue.offset != 0 || vinfo.blue.length != 8) {
+			errno = EINVAL;
+			return -1;
+		}
+	} else if (vinfo.red.offset != 11 || vinfo.red.length != 5 ||
+		   vinfo.green.offset != 5 || vinfo.green.length != 6 ||
+		   vinfo.blue.offset != 0 || vinfo.blue.length != 5) {
+		errno = EINVAL;
+		return -1;
+	}
+
 	fb_mem = mmap(NULL, fb_size, PROT_READ | PROT_WRITE, MAP_SHARED,
 		      fb_fd, 0);
-	if (fb_mem == MAP_FAILED)
+	if (fb_mem == MAP_FAILED) {
+		fb_mem = NULL;
 		return -1;
+	}
 
-	canvas = calloc((size_t)W * H, 4);
+	if ((size_t)H > SIZE_MAX / (size_t)W) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	canvas_pixels = (size_t)W * (size_t)H;
+	if (canvas_pixels > SIZE_MAX / sizeof(*canvas)) {
+		errno = EOVERFLOW;
+		return -1;
+	}
+	canvas = calloc(canvas_pixels, sizeof(*canvas));
 	if (!canvas)
 		return -1;
 
@@ -579,9 +665,14 @@ int main(void)
 		struct timeval tv;
 		int maxfd = -1;
 		int ret;
+		int rescan_inputs = 0;
 
 		FD_ZERO(&rfds);
 		for (int i = 0; i < ninputs; i++) {
+			if (inputs[i].fd < 0 || inputs[i].fd >= FD_SETSIZE) {
+				rescan_inputs = 1;
+				break;
+			}
 			FD_SET(inputs[i].fd, &rfds);
 			if (inputs[i].fd > maxfd)
 				maxfd = inputs[i].fd;
@@ -593,15 +684,20 @@ int main(void)
 		ret = select(maxfd + 1, &rfds, NULL, NULL, &tv);
 		if (ret > 0) {
 			for (int i = 0; i < ninputs; i++) {
-				if (FD_ISSET(inputs[i].fd, &rfds))
-					handle_input(inputs[i].fd);
+				if (FD_ISSET(inputs[i].fd, &rfds) &&
+				    handle_input(inputs[i].fd) < 0) {
+					rescan_inputs = 1;
+					break;
+				}
 			}
+		} else if (ret < 0 && errno == EINTR) {
+			continue;
+		} else if (ret < 0) {
+			/* A detached evdev fd makes select fail with EBADF. */
+			rescan_inputs = 1;
 		}
 
-		if (ret < 0 && errno == EINTR)
-			continue;
-
-		if (ninputs == 0)
+		if (rescan_inputs || ninputs == 0)
 			open_inputs();
 
 		draw();
