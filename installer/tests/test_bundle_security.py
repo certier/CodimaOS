@@ -102,6 +102,23 @@ class BundleSecurityTests(unittest.TestCase):
             with self.assertRaisesRegex(CodimaError, "unsupported bundle target"):
                 Bundle.load(root, verify=False)
 
+    def test_rejects_unsafe_asset_paths_even_when_checksums_are_skipped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {
+                "name": "CodimaOS",
+                "version": "0.1.0",
+                "device": "AppleTV2,1",
+                "board": "k66ap",
+                "soc": "S5L8930",
+                "kernel": "../outside-kernel",
+                "initramfs": "embedded",
+                "files": {},
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(CodimaError, "unsafe or non-canonical"):
+                Bundle.load(root, verify=False)
+
     def test_rejects_manifest_checksum_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)
