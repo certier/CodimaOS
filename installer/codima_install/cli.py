@@ -215,21 +215,23 @@ def cmd_install(args: argparse.Namespace) -> int:
 
     if not args.no_exploit:
         log(f"waiting up to {args.wait:.0f}s for an Apple TV in DFU mode")
-        dfu.acquire_dfu(timeout=args.wait)
-        shatter.exploit()
+        shatter.exploit(timeout=args.wait)
     else:
         log("skipping SHAtter (--no-exploit)")
 
     dev = dfu.acquire_dfu(timeout=args.wait)
-    serial = dfu.serial_of(dev)
-    if not shatter.is_pwned(serial):
-        raise CodimaError(
-            "DFU device is not pwned; run without --no-exploit so SHAtter "
-            "can prepare it."
-        )
-    log(f"openiBoot: {loader.name}")
-    dfu.upload_bootloader(dev, loader)
-    dfu.release(dev)
+    try:
+        serial = dfu.serial_of(dev)
+        shatter.check_device(serial)
+        if not shatter.is_pwned(serial):
+            raise CodimaError(
+                "DFU device is not SHAtter-pwned; run without --no-exploit "
+                "so SHAtter can prepare it."
+            )
+        log(f"openiBoot: {loader.name}")
+        dfu.upload_bootloader(dev, loader)
+    finally:
+        dfu.release(dev)
 
     time.sleep(1.0)
     dev = dfu.wait_for_openiboot(timeout=args.boot_timeout)
@@ -256,14 +258,17 @@ def cmd_push(args: argparse.Namespace) -> int:
         else bundle.bootloader
     )
     dev = dfu.acquire_dfu(timeout=args.wait)
-    serial = dfu.serial_of(dev)
-    if not shatter.is_pwned(serial):
-        raise CodimaError(
-            "DFU device is not pwned; run the `pwn` stage first."
-        )
-    log(f"openiBoot: {loader.name}")
-    dfu.upload_bootloader(dev, loader)
-    dfu.release(dev)
+    try:
+        serial = dfu.serial_of(dev)
+        shatter.check_device(serial)
+        if not shatter.is_pwned(serial):
+            raise CodimaError(
+                "DFU device is not SHAtter-pwned; run the `pwn` stage first."
+            )
+        log(f"openiBoot: {loader.name}")
+        dfu.upload_bootloader(dev, loader)
+    finally:
+        dfu.release(dev)
     return 0
 
 
@@ -296,16 +301,18 @@ def cmd_boot(args: argparse.Namespace) -> int:
 
 
 def cmd_dfu(args: argparse.Namespace) -> int:
-    log(f"waiting up to {args.wait:.0f}s for DFU")
-    dev = dfu.acquire_dfu(timeout=args.wait)
     if args.exploit:
+        log(f"waiting up to {args.wait:.0f}s for DFU")
+        shatter.exploit(timeout=args.wait)
+
+    dev = dfu.acquire_dfu(timeout=args.wait)
+    try:
+        serial = dfu.serial_of(dev)
+        shatter.check_device(serial)
+        log(f"serial: {serial}")
+        log(f"pwned: {'yes' if shatter.is_pwned(serial) else 'no'}")
+    finally:
         dfu.release(dev)
-        shatter.exploit()
-        dev = dfu.acquire_dfu(timeout=args.wait)
-    serial = dfu.serial_of(dev)
-    log(f"serial: {serial}")
-    log(f"pwned: {'yes' if shatter.is_pwned(serial) else 'no'}")
-    dfu.release(dev)
     return 0
 
 
@@ -367,7 +374,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--external-initrd", action="store_true",
                          help="send the initramfs separately (experimental)")
     install.add_argument("--display-bootloader", action="store_true",
-                         help="send the experimental RGBOUT display bootloader")
+                         help="send the experimental display bootloader")
     install.set_defaults(func=cmd_install)
 
     unpack = sub.add_parser("unpack", help="extract and verify a bundle")
@@ -387,9 +394,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[codima] error: {exc}", file=sys.stderr)
         print(f"[codima] hint: {platform_hint()}", file=sys.stderr)
         return 2
-    except KeyboardInterrupt:
-        print("\n[codima] interrupted", file=sys.stderr)
-        return 130
 
 
 if __name__ == "__main__":
