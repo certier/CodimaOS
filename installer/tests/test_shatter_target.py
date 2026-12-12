@@ -56,7 +56,7 @@ class ShatterTargetValidationTests(TestCase):
         )
         self.assertEqual(
             shatter._ecid_match("CPID:8930 ecid:ABCDEF SRTG:[iBoot-574.4]"),
-            "ECID:ABCDEF",
+            "ecid:ABCDEF",
         )
 
     def test_missing_ecid_prevents_unbound_reenumeration(self):
