@@ -151,7 +151,7 @@ def exploit(timeout: float = 5.0) -> bool:
         dfu.usb_reset(device)
 
     _run_on_dfu(prime_second_stage, serial_match)
-    _run_on_dfu(dfu.request_image_validation)
+    _run_on_dfu(dfu.request_image_validation, serial_match)
 
     def send_payload(device):
         dfu.send_data(device, generate_payload())
