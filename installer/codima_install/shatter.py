@@ -70,8 +70,12 @@ def _acquire(serial_match: str | None = None, timeout: float = 8.0):
             idProduct=dfu.DFU_PID,
         )
         for dev in devices or ():
-            serial = dfu.serial_of(dev)
-            if serial_match is None or serial_match.casefold() in serial.casefold():
+            try:
+                serial = dfu.serial_of(dev)
+            except usb.core.USBError:
+                dfu.release(dev)
+                continue
+            if serial_match is None or serial_match in serial.split():
                 return dev
             dfu.release(dev)
         if time.time() >= deadline:
@@ -104,12 +108,12 @@ def _run_on_dfu(action, serial_match: str):
 
 def is_pwned(serial: str) -> bool:
     """Return true only for the SHAtter marker used by this exact payload."""
-    return PWNED_MARKER in serial
+    return PWNED_MARKER in serial.split()
 
 
 def has_foreign_pwned_marker(serial: str) -> bool:
     """Detect a pwned state created by an exploit other than this SHAtter path."""
-    return "PWND:[" in serial and not is_pwned(serial)
+    return any(token.startswith("PWND:[") for token in serial.split()) and not is_pwned(serial)
 
 
 def _has_serial_field(serial: str, field: str) -> bool:
@@ -144,11 +148,11 @@ def acquire_target(timeout: float = 60.0):
             idProduct=dfu.DFU_PID,
         )
         for dev in devices or ():
-            serial = dfu.serial_of(dev)
             try:
+                serial = dfu.serial_of(dev)
                 check_device(serial)
                 _ecid_match(serial)
-            except CodimaError:
+            except (CodimaError, usb.core.USBError):
                 dfu.release(dev)
                 continue
             try:

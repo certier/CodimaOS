@@ -40,8 +40,7 @@ def _safe_child(root: Path, name: str) -> Path:
     relative = PurePosixPath(normalized)
     clean_name = relative.as_posix()
     if (
-        not isinstance(name, str)
-        or not clean_name
+        not clean_name
         or clean_name in (".", "..")
         or relative.is_absolute()
         or ".." in relative.parts

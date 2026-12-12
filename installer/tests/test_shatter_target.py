@@ -23,11 +23,15 @@ class ShatterTargetValidationTests(TestCase):
         self.assertTrue(shatter.is_pwned(VALID_SERIAL + " PWND:[SHAtter]"))
         self.assertFalse(shatter.is_pwned(VALID_SERIAL + " PWND:[limera1n]"))
         self.assertFalse(shatter.is_pwned(VALID_SERIAL + " PWND:[checkm8]"))
+        self.assertFalse(shatter.is_pwned(VALID_SERIAL + " NOTPWND:[SHAtter]"))
         self.assertTrue(
             shatter.has_foreign_pwned_marker(VALID_SERIAL + " PWND:[limera1n]")
         )
         self.assertFalse(
             shatter.has_foreign_pwned_marker(VALID_SERIAL + " PWND:[SHAtter]")
+        )
+        self.assertFalse(
+            shatter.has_foreign_pwned_marker(VALID_SERIAL + " NOTPWND:[limera1n]")
         )
 
     def test_rejects_other_chip_even_when_pwned(self):
