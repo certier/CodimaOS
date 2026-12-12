@@ -80,6 +80,30 @@ class ShatterTargetValidationTests(TestCase):
 
     @mock.patch.object(shatter, "_acquire")
     @mock.patch.object(shatter.dfu, "release")
+    @mock.patch.object(shatter.dfu, "release")
+    @mock.patch.object(shatter.dfu, "serial_of")
+    @mock.patch.object(shatter.usb.core, "find")
+    def test_acquire_scans_all_dfu_devices_for_the_original_ecid(
+        self, find, serial_of, release
+    ):
+        other = FakeDfuDevice("other")
+        target = FakeDfuDevice("target")
+        find.return_value = iter((other, target))
+        serial_of.side_effect = (
+            "CPID:8930 BDID:10 ECID:OTHER SRTG:[iBoot-574.4]",
+            VALID_SERIAL,
+        )
+
+        acquired = shatter._acquire("ECID:00001234", timeout=0.01)
+
+        self.assertIs(acquired, target)
+        find.assert_called_once_with(
+            find_all=True,
+            idVendor=shatter.dfu.APPLE_VID,
+            idProduct=shatter.dfu.DFU_PID,
+        )
+        release.assert_called_once_with(other)
+
     def test_stage_reacquisition_is_bound_to_original_ecid(self, release, acquire):
         device = FakeDfuDevice(VALID_SERIAL)
         acquire.return_value = device
