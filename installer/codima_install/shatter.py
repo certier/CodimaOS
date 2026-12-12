@@ -107,9 +107,7 @@ def has_foreign_pwned_marker(serial: str) -> bool:
 
 
 def _has_serial_field(serial: str, field: str) -> bool:
-    pattern = rf"(?:^|\\s){re.escape(field)}(?:\\s|$)"
-    return re.search(pattern, serial) is not None
-
+    return field in serial.split()
 
 def check_device(serial: str) -> None:
     if not _has_serial_field(serial, SUPPORTED_CPID):
