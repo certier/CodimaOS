@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tarfile
@@ -30,6 +31,26 @@ OFFICIAL_OPENIBOOT_SIZE = 276_744
 OFFICIAL_OPENIBOOT_SHA256 = (
     "3e6ddad1ab7b994eca74348c5e1194ab8b25806c22272b32fa16912ee1df1745"
 )
+
+
+def _safe_child(root: Path, name: str) -> Path:
+    normalized = name.replace("\\", "/")
+    relative = PurePosixPath(normalized)
+    clean_name = relative.as_posix()
+    if (
+        not isinstance(name, str)
+        or not clean_name
+        or clean_name in (".", "..")
+        or relative.is_absolute()
+        or ".." in relative.parts
+        or clean_name != name
+    ):
+        raise CodimaError(f"unsafe or non-canonical bundle path: {name}")
+    base = root.resolve()
+    candidate = (base / Path(*relative.parts)).resolve()
+    if candidate != base and base not in candidate.parents:
+        raise CodimaError(f"bundle path escapes its directory: {name}")
+    return candidate
 
 
 def _scan() -> None:
@@ -157,9 +178,22 @@ class Bundle:
             )
         if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
             raise CodimaError("bundle manifest is unexpectedly large (> 2 MiB)")
-        manifest = json.loads(manifest_path.read_text())
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise CodimaError(f"bundle manifest is not valid UTF-8 JSON: {exc}") from exc
         if not isinstance(manifest, dict):
             raise CodimaError("bundle manifest must be a JSON object")
+        if (
+            manifest.get("device") != "AppleTV2,1"
+            or manifest.get("board") != "k66ap"
+            or manifest.get("soc") != "S5L8930"
+        ):
+            raise CodimaError(
+                "unsupported bundle target; expected AppleTV2,1 / k66ap / S5L8930"
+            )
+        if manifest.get("initramfs", "embedded") not in ("embedded", "separate"):
+            raise CodimaError("unsupported initramfs mode in bundle manifest")
         files = manifest.get("files", {})
         if not isinstance(files, dict):
             raise CodimaError("bundle manifest 'files' must be a JSON object")
@@ -168,11 +202,15 @@ class Bundle:
 
         if verify:
             for name, expected in files.items():
-                candidate = root / name
-                if not candidate.exists():
+                candidate = _safe_child(root, name)
+                if not candidate.is_file():
                     raise CodimaError(f"bundle is missing {name}")
+                if not isinstance(expected, str) or not re.fullmatch(
+                    r"[0-9a-fA-F]{64}", expected
+                ):
+                    raise CodimaError(f"invalid SHA-256 value in bundle manifest for {name}")
                 actual = sha256_file(candidate)
-                if actual != expected:
+                if actual.lower() != expected.lower():
                     raise CodimaError(
                         f"checksum mismatch for {name}: {actual} != {expected}"
                     )
@@ -187,8 +225,8 @@ class Bundle:
         for name in names:
             if not name:
                 continue
-            candidate = self.root / name
-            if candidate.exists() and candidate.stat().st_size > 0:
+            candidate = _safe_child(self.root, name)
+            if candidate.is_file() and candidate.stat().st_size > 0:
                 return candidate
         return None
 
